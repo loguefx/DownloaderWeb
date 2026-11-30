@@ -305,6 +305,12 @@ async function handle(req, res, u) {
       }
     }
 
+    // ---- doctor: everything that says whether the engine really works ----
+    if (req.method === 'GET' && seg === 'doctor') {
+      json(res, 200, service.doctor());
+      return;
+    }
+
     // ---- health ----
     if (req.method === 'GET' && seg === 'health') {
       json(res, 200, service.health());

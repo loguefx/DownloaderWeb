@@ -345,6 +345,56 @@ function stagingReport(opts = {}) {
   return report;
 }
 
+// Everything that says whether the engine is really working, in one answer
+// (scripts/engine-check.js prints it as a checklist):
+//   libraries - every library the engine knows (watch list + queue), each
+//               folder with whether a typical episode could be placed there
+//               and why not;
+//   queue     - counts, failed items with their errors, items waiting for a
+//               library folder, items held for later;
+//   waiting   - the waiting-for-dub list size; freezes; staging space.
+function doctor() {
+  const libs = new Map();
+  const addLib = (l) => {
+    if (!l || !Array.isArray(l.locations) || !l.locations.length) return;
+    const k = l.name || l.id || l.locations.join('|');
+    const prev = libs.get(k);
+    if (!prev || prev.locations.length < l.locations.length) libs.set(k, { name: l.name || String(k), locations: l.locations.slice() });
+  };
+  try { for (const s of require('./schedule').list()) addLib(s.library); } catch (e) { /* none */ }
+  for (const it of manager.items) addLib(it.library);
+  const EPISODE = 2 * 1024 ** 3; // a typical 1080p episode
+  const libraries = [...libs.values()].map((l) => {
+    let folders = [];
+    try { folders = placer.folderReasons(l, EPISODE); } catch (e) { folders = ['check failed: ' + e.message]; }
+    return { name: l.name, folders, canPlace: folders.some((f) => /has room|free space not reported/.test(f)) };
+  });
+  const by = {};
+  for (const it of manager.items) by[it.status] = (by[it.status] || 0) + 1;
+  const now = Date.now();
+  const failed = manager.items.filter((it) => it.status === 'failed').map((it) => ({ label: it.label, error: it.error || '' }));
+  const noRoom = manager.items.filter((it) => it._noSpace && it.status !== 'done').map((it) => it.label);
+  const held = manager.items.filter((it) => it.status === 'queued' && it._notBefore && it._notBefore > now)
+    .map((it) => ({ label: it.label, minutes: Math.round((it._notBefore - now) / 60000), why: it.error || '' }));
+  let freezes = null;
+  try { freezes = require('./stallwatch').summary(); } catch (e) { freezes = null; }
+  let pass = null;
+  try { pass = require('./watcher').pass || null; } catch (e) { pass = null; }
+  return {
+    build: require('./build').ENGINE_BUILD,
+    uptimeMin: Math.round(process.uptime() / 60),
+    vpn: vpn.status(),
+    watcher: { mode: watcherMode().dryRun ? 'report-only' : 'auto-download', pass },
+    queue: { counts: by, failed, noRoom, held },
+    waiting: pending.list().length,
+    staging: stagingInfo(),
+    reserveBytes: engineconfig.get().reserveBytes || 0,
+    libraries,
+    freezes,
+    last24h: (() => { try { return manager.last24h(); } catch (e) { return null; } })()
+  };
+}
+
 function health() {
   const pkg = require(path.join(__dirname, '..', '..', 'package.json'));
   return {
@@ -1767,6 +1817,7 @@ async function sourcesHealthFresh() {
 }
 
 module.exports = {
+  doctor,
   health,
   title,
   submitJob,

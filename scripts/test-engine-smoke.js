@@ -180,6 +180,19 @@ async function main() {
   }
   engineconfig.set({ reserveBytes: 0 });
 
+  {
+    const manager = require(path.join(__dirname, '..', 'src', 'main', 'queue.js'));
+    const noMk = path.join(DATA_DIR, 'lib', 'doc-no-marker');
+    fs.mkdirSync(noMk, { recursive: true });
+    const fake = { id: 880001, label: 'Doc S1E1', series: 'Doc', season: 1, episode: 1, status: 'failed', error: 'boom', library: { name: 'DocLib', locations: [noMk] } };
+    manager.items.push(fake);
+    const d = service.doctor();
+    const lib = d.libraries.find((l) => l.name === 'DocLib');
+    check('doctor: a library whose only folder has no marker cannot place, and says why', lib && lib.canPlace === false && /marker/.test(lib.folders[0]), JSON.stringify(lib));
+    check('doctor: failed items with their errors', d.queue.failed.some((f) => f.label === 'Doc S1E1' && f.error === 'boom'));
+    manager.items = manager.items.filter((x) => x !== fake);
+  }
+
   // ---- 5. service.libraryCheck ------------------------------------------------
   console.log('\n[5] service.libraryCheck');
   const lc = await service.libraryCheck({ series: 'Show', season: 1, episodes: [1, 2, 4], locations: ['\\\\nas\\anime', libB] });

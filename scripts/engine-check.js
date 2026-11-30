@@ -126,7 +126,7 @@ async function main() {
     }
     if (f && f.busyNow) console.log(`  busy now with: ${f.busyNow}`);
   }
-  const sch = await get('127.0.0.1', '/api/schedules', 30000);
+  var sch = await get('127.0.0.1', '/api/schedules', 30000);
   if (sch.ok && sch.body) {
     const p = sch.body.pass;
     console.log(`  watcher mode: ${sch.body.dryRun ? 'REPORT ONLY - the daily check never queues new episodes (Watching tab to switch)' : 'auto-download'}`);
@@ -137,7 +137,7 @@ async function main() {
   }
 
   console.log('\n[5] Anime sites, as the engine sees them (can take up to a minute)');
-  const src = await get('127.0.0.1', '/api/sources/health', 120000);
+  var src = await get('127.0.0.1', '/api/sources/health', 120000);
   if (src.ok && src.body) {
     const rows = Array.isArray(src.body) ? src.body : src.body.sources || src.body.items || [];
     for (const r of rows) {
@@ -149,6 +149,111 @@ async function main() {
   } else {
     console.log(`  no answer (${src.error || 'HTTP ' + src.status})`);
   }
+  const problems = [];
+  if (health && health.vpn && health.vpn.connected !== true) problems.push('Mullvad is not connected - downloads and the daily check are held.');
+  if (health && health.freezes && health.freezes.count24h) problems.push(`The engine froze ${health.freezes.count24h} time(s) in 24 h (worst ${health.freezes.worst.secs} s, busy with: ${health.freezes.worst.doing}).`);
+  if (sch.ok && sch.body) {
+    const p = sch.body.pass;
+    if (sch.body.dryRun) problems.push('Watcher is in report-only mode: new episodes are listed, never downloaded.');
+    if (p && p.running && Date.now() - p.startedAt > 3 * 3600 * 1000) problems.push('The daily check has been running for over 3 h - it is stuck.');
+    if (p && !p.running && p.finishedAt && Date.now() - p.finishedAt > 26 * 3600 * 1000) problems.push('The daily check has not finished in over a day.');
+  }
+  if (src.ok && src.body) {
+    const rows = Array.isArray(src.body) ? src.body : src.body.sources || [];
+    for (const r of rows) {
+      if (/aniwave|anime ?village/i.test(r.name || '') && r.status && r.status !== 'ok') problems.push(`${r.name} is ${r.status}: new dubbed anime may not be found.`);
+    }
+  }
+
+  console.log('\n[6] Queue and library folders');
+  const doc = await get('127.0.0.1', '/api/doctor', 60000);
+  if (!doc.ok || !doc.body) {
+    console.log(`  no answer (${doc.error || 'HTTP ' + doc.status}) - engine older than this check: pull, then restart the engine`);
+  } else {
+    const d = doc.body;
+    console.log(`  engine up ${d.uptimeMin} min; queue: ${Object.entries(d.queue.counts).map(([k, v]) => `${v} ${k}`).join(', ') || 'empty'}; waiting for dub: ${d.waiting}`);
+    if (d.last24h) console.log(`  last 24 h: ${JSON.stringify(d.last24h)}`);
+    const gbFree = d.staging && d.staging.freeBytes ? d.staging.freeBytes / 1024 ** 3 : null;
+    if (gbFree != null) {
+      console.log(`  staging: ${gbFree.toFixed(1)} GB free (${d.staging.path})`);
+      if (gbFree < 6) problems.push(`Staging has only ${gbFree.toFixed(1)} GB free - downloads are held below 6 GB.`);
+    }
+    console.log(`  library reserve: ${Math.round((d.reserveBytes || 0) / 1024 ** 3)} GB kept free on every drive`);
+    for (const l of d.libraries) {
+      console.log(`  library "${l.name}": ${l.canPlace ? 'OK - an episode can be placed' : 'PROBLEM - no folder can take an episode'}`);
+      for (const f of l.folders) console.log(`     ${f}`);
+      if (!l.canPlace) problems.push(`Library "${l.name}": no folder can take an episode (see [6] for each folder's reason).`);
+    }
+    if (d.queue.failed.length) {
+      console.log(`  failed (${d.queue.failed.length}):`);
+      for (const f of d.queue.failed.slice(0, 15)) console.log(`     ${f.label}: ${f.error}`);
+      if (d.queue.failed.length > 15) console.log(`     ... and ${d.queue.failed.length - 15} more`);
+    }
+    if (d.queue.noRoom.length) {
+      console.log(`  finished, waiting for a library folder (${d.queue.noRoom.length}): ${d.queue.noRoom.slice(0, 10).join(', ')}`);
+      problems.push(`${d.queue.noRoom.length} finished episode(s) cannot be placed on their library (see [6]).`);
+    }
+    if (d.queue.held.length) {
+      console.log(`  held for later (${d.queue.held.length}):`);
+      for (const h of d.queue.held.slice(0, 10)) console.log(`     ${h.label}: in ${h.minutes} min - ${h.why}`);
+    }
+  }
+
+  console.log('\n[7] The last 24 h of the engine log');
+  const fs = require('fs');
+  const logDir = path.join(process.env.APPDATA || path.join(os.homedir(), '.config'), 'webvideodownloader');
+  const logFile = path.join(logDir, 'engine.log');
+  const exitsFile = path.join(logDir, 'engine-exits.log');
+  let lines = [];
+  try {
+    const st = fs.statSync(logFile);
+    const fd = fs.openSync(logFile, 'r');
+    const len = Math.min(st.size, 8 * 1024 * 1024);
+    const b = Buffer.alloc(len);
+    fs.readSync(fd, b, 0, len, st.size - len);
+    fs.closeSync(fd);
+    const since = Date.now() - 24 * 3600 * 1000;
+    lines = b.toString('utf8').split('\n').filter((l) => {
+      const t = Date.parse(l.slice(0, 19).replace(' ', 'T'));
+      return Number.isFinite(t) && t >= since;
+    });
+  } catch (e) {
+    console.log(`  no ${logFile} (the engine is not running under the supervisor - install-task.ps1)`);
+    problems.push('The engine is not running under the supervisor: it will not restart by itself.');
+  }
+  if (lines.length) {
+    const count = (re) => lines.filter((l) => re.test(l)).length;
+    const rows = [
+      ['downloads completed', /\bCompleted: /],
+      ['gave up after retries', /Gave up on /],
+      ['episodes sent to the waiting-for-dub list', /Waiting for dub: /],
+      ['engine stops (supervisor)', /\[supervisor\] engine stopped/],
+      ['freezes', /froze for \d+ s/],
+      ['errors that were survived', /uncaughtException|unhandledRejection/],
+      ['library folder problems', /can take it|is full - add a drive/],
+      ['Mullvad down', /Mullvad is down|VPN (is )?down/i],
+      ['daily checks done', /Daily check done/]
+    ];
+    for (const [name, re] of rows) console.log(`  ${name}: ${count(re)}`);
+    const stops = count(/\[supervisor\] engine stopped/);
+    if (stops) problems.push(`The engine stopped ${stops} time(s) in 24 h - see engine-exits.log for why.`);
+    if (!count(/Daily check done/) && (Date.now() - (lines.length ? Date.parse(lines[0].slice(0, 19).replace(' ', 'T')) : Date.now())) > 25 * 3600 * 1000) problems.push('No daily check finished in the last 24 h.');
+    const survived = count(/uncaughtException|unhandledRejection/);
+    if (survived) {
+      console.log('  last survived error:');
+      console.log('     ' + lines.filter((l) => /uncaughtException|unhandledRejection/.test(l)).slice(-1)[0].slice(0, 300));
+    }
+  }
+  try {
+    const ex = fs.readFileSync(exitsFile, 'utf8').split('=====').filter((x) => x.trim()).slice(-1)[0];
+    if (ex) console.log('  last stop: ' + ex.trim().split('\n')[0]);
+  } catch (e) {
+    console.log('  no stops recorded');
+  }
+
+  console.log('\n==== VERDICT ====');
+  if (!problems.length) console.log('All good: the engine answers, Mullvad is up, the daily check runs, the anime sites answer, every library can take episodes, and nothing is stuck.');
+  else for (const p of problems) console.log('  PROBLEM: ' + p);
   console.log('\nPaste all of this back.');
 }
 
