@@ -101,8 +101,40 @@ let stopping = false;
 let quickDeaths = 0;
 const tail = [];
 
-function start() {
+// The engine's port, from engine.json (7878 when unset).
+function enginePort() {
+  try {
+    const c = JSON.parse(fs.readFileSync(path.join(LOG_DIR, 'engine.json'), 'utf8'));
+    return Number(c.port) || 7878;
+  } catch (e) {
+    return 7878;
+  }
+}
+function portFree(port) {
+  return new Promise((resolve) => {
+    const srv = require('net').createServer();
+    srv.once('error', () => resolve(false));
+    srv.once('listening', () => srv.close(() => resolve(true)));
+    srv.listen(port, '0.0.0.0');
+  });
+}
+
+let heldSaid = false;
+async function start() {
   if (stopping) return;
+  // Another engine already holds the port (one started by hand in Command
+  // Prompt): starting a second one only fails ("API failed to start") every
+  // few seconds. Wait for the port instead, and take over when it is free.
+  const port = enginePort();
+  if (!(await portFree(port))) {
+    if (!heldSaid) {
+      say(`port ${port} is held by another engine (started outside this supervisor - close it). Waiting; this one starts as soon as the port is free.`);
+      heldSaid = true;
+    }
+    setTimeout(start, 15000);
+    return;
+  }
+  if (heldSaid) { say(`port ${port} is free now - starting the engine.`); heldSaid = false; }
   if (gitPull) {
     const r = spawnSync('git', ['pull', '--ff-only'], { cwd: APP_DIR, encoding: 'utf8', windowsHide: true });
     say(`git pull: ${((r.stdout || '') + (r.stderr || '')).trim().split('\n').slice(-1)[0] || (r.error ? r.error.message : 'done')}`);
