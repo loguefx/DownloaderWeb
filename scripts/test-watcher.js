@@ -768,6 +768,34 @@ async function main() {
     dubstatus._setAniwaveForTests(async () => null);
   }
 
+  console.log('\n[R] Removing a show from the watch list takes its episodes off the queue and the waiting list');
+  {
+    for (const x of schedule.list()) schedule.remove(x.key);
+    schedule.add({ series: 'Gone Show', season: 1, mode: 'dub', baseUrl: vid('9901', 1, 1), outputRoot: staging, library, anime: true, tmdb: '9901' });
+    schedule.add({ series: 'Kept Show', season: 1, mode: 'dub', baseUrl: vid('9902', 1, 1), outputRoot: staging, library, anime: true, tmdb: '9902' });
+    const keep = manager.items;
+    manager.items = [
+      { id: 7701, key: 'g1', label: 'Gone Show S1E5', series: 'Gone Show', season: 1, episode: 5, status: 'queued', tmdb: '9901' },
+      { id: 7702, key: 'g2', label: 'Gone Show S1E6', series: 'Gone Show', season: 1, episode: 6, status: 'failed', tmdb: '9901' },
+      { id: 7703, key: 'g3', label: 'Gone Show S1E4', series: 'Gone Show', season: 1, episode: 4, status: 'done', tmdb: '9901' },
+      { id: 7704, key: 'k1', label: 'Kept Show S1E1', series: 'Kept Show', season: 1, episode: 1, status: 'queued', tmdb: '9902' }
+    ];
+    pending.add({ label: 'Gone Show S1E7', series: 'Gone Show', season: 1, episode: 7, mode: 'dub', baseUrl: vid('9901', 1, 7), tmdb: '9901', anime: true });
+    pending.add({ label: 'Kept Show S1E2', series: 'Kept Show', season: 1, episode: 2, mode: 'dub', baseUrl: vid('9902', 1, 2), tmdb: '9902', anime: true });
+    const gone = schedule.list().find((x) => x.series === 'Gone Show');
+    const r = service.schedulesRemove(gone.key);
+    check('its queued and failed episodes are removed (the finished one stays)', r.queueRemoved === 2 && manager.items.map((x) => x.id).join(',') === '7703,7704', JSON.stringify([r, manager.items.map((x) => x.id)]));
+    check('its waiting-for-dub entries are removed, the other show\'s are kept', r.waitingRemoved === 1 && !pending.list().some((w) => w.series === 'Gone Show') && pending.list().some((w) => w.series === 'Kept Show'), JSON.stringify(r));
+    // Watched twice: removing one copy keeps everything.
+    schedule.add({ series: 'Kept Show', season: 1, mode: 'dub', baseUrl: 'https://other.example/kept', outputRoot: staging, library, anime: true, tmdb: '9902' });
+    const k = schedule.list().find((x) => x.series === 'Kept Show');
+    const r2 = service.schedulesRemove(k.key);
+    check('a show still watched under another entry keeps its queue and waiting entries', r2.removed && r2.queueRemoved === 0 && r2.waitingRemoved === 0 && manager.items.some((x) => x.id === 7704), JSON.stringify(r2));
+    manager.items = keep;
+    for (const w of pending.list().filter((w) => /Kept Show|Gone Show/.test(w.series))) pending.remove(w.key);
+    for (const x of schedule.list()) schedule.remove(x.key);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

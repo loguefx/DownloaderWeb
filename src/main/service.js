@@ -1062,8 +1062,31 @@ function schedulesAdd(spec) {
   }));
   return { added, key: schedule.constructor.key(specKey) };
 }
+// Removing a show from the watch list also drops what it had set going: its
+// episodes still in the queue (a running download is stopped) and its
+// waiting-for-dub entries - those were queued again every day, so a removed
+// show kept downloading. Finished files are never touched. Nothing is
+// dropped while another watch entry for the same show remains.
+const showName = (x) => String(x || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 function schedulesRemove(key) {
-  return { removed: schedule.remove(key) };
+  const entry = schedule.list().find((x) => x.key === key) || null;
+  const removed = schedule.remove(key);
+  const out = { removed, queueRemoved: 0, waitingRemoved: 0 };
+  if (!removed || !entry) return out;
+  const tmdb = entry.tmdb ? String(entry.tmdb) : '';
+  const name = showName(entry.series);
+  const same = (x) => (tmdb && x.tmdb && String(x.tmdb) === tmdb) || (name && showName(x.series) === name);
+  if (schedule.list().some(same)) return out; // still watched under another entry
+  const ids = manager.items.filter((it) => it.status !== 'done' && same(it)).map((it) => it.id);
+  if (ids.length) manager.removeByIds(ids);
+  out.queueRemoved = ids.length;
+  for (const w of pending.list().filter(same)) {
+    if (pending.remove(w.key)) out.waitingRemoved += 1;
+  }
+  if (out.queueRemoved || out.waitingRemoved) {
+    onLog(`"${entry.series}" removed from the watch list: ${out.queueRemoved} episode(s) taken off the queue, ${out.waitingRemoved} off the waiting-for-dub list (files already downloaded are kept).`);
+  }
+  return out;
 }
 
 // Opt-out ("frozen") safety net. riskSeries is a set of TMDB ids whose disk
