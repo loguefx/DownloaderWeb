@@ -763,19 +763,25 @@ class DownloadManager extends EventEmitter {
           this._pruneGroupIfComplete(item.group);
           return { fatal: false };
         }
-        // The file stays in staging; the next pass finds it and re-places it.
+        // The file stays in staging; it is placed once a drive has room (the
+        // next try finds the finished file - no re-download). It steps aside
+        // for 15 min: retrying in place every 6 s held its worker forever
+        // (LINK CLICK S3E1 on a full "Anime" library), logged two lines every
+        // 6 s, and with every episode for that library doing the same, no
+        // other download could run.
+        const libName = (item.library && item.library.name) || 'the library';
+        this._noSpaceLoggedAt = this._noSpaceLoggedAt || {};
+        const waitingHere = this.items.filter((i) => i !== item && i.library && (i.library.name || '') === (item.library.name || '') && /is full/.test(i.error || '')).length + 1;
+        if (!this._noSpaceLoggedAt[libName] || Date.now() - this._noSpaceLoggedAt[libName] > 30 * 60000) {
+          this._noSpaceLoggedAt[libName] = Date.now();
+          this._log(`${err.message}. ${waitingHere} finished episode(s) wait in staging for it (now "${item.label}"); they are placed once a drive has room - checked every 15 min. Other downloads keep going.`);
+        }
         item.status = 'queued';
-        item.error = err.message;
+        item.error = `${err.message} - waiting in staging, checked every 15 min`;
+        item._notBefore = Date.now() + 15 * 60000;
         this._emit();
-        this._log(
-          `${err.message}. "${item.label}" stays in staging and will be placed once a drive has room.`
-        );
-        const wait = Math.min(
-          config.download.retryMaxDelayMs || 60000,
-          (config.download.retryBaseDelayMs || 2000) * 3
-        );
-        await delay(wait);
-        return { retry: true };
+        setTimeout(() => { try { this._kick(); } catch (e) { /* ignore */ } }, 15 * 60000 + 500).unref?.();
+        return { fatal: false };
       }
       throw err;
     }

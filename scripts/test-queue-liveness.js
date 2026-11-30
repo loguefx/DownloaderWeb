@@ -916,6 +916,31 @@ async function main() {
     }
   }
 
+  console.log('\n[NS] A full library: the episode steps aside, its worker is freed, one log line');
+  {
+    const placer = require(path.join(__dirname, '..', 'src', 'main', 'placer.js'));
+    const realPlace = placer.placeItem;
+    placer.placeItem = async () => { throw Object.assign(new Error('Anime is full - add a drive in Jellyfin'), { code: 'NO_SPACE' }); };
+    const logs = [];
+    const realLog = manager._log;
+    manager._log = (m) => logs.push(String(m));
+    const mk = (ep) => ({ id: 990000 + ep, label: 'LINK CLICK S3E' + ep, series: 'LINK CLICK', season: 3, episode: ep, library: { name: 'Anime' }, status: 'verifying' });
+    const a = mk(1);
+    const b = mk(2);
+    manager.items.push(a, b);
+    const t0 = Date.now();
+    const ra = await manager._settle(a, path.join(DATA_DIR, 'staging', 'a.mp4'), 10);
+    const rb = await manager._settle(b, path.join(DATA_DIR, 'staging', 'b.mp4'), 10);
+    const took = Date.now() - t0;
+    check('it returns at once (no retry loop holding the worker)', ra && !ra.retry && ra.fatal === false && took < 2000, JSON.stringify([ra, took]));
+    check('...held for 15 min, still queued (placed later, not re-downloaded)', a.status === 'queued' && a._notBefore - Date.now() > 14 * 60000 && /checked every 15 min/.test(a.error), JSON.stringify(a));
+    const full = logs.filter((l) => /is full/.test(l));
+    check('one "full" line for the library, not one per try per episode', full.length === 1 && rb && rb.fatal === false, JSON.stringify(full));
+    manager.items = manager.items.filter((x) => x !== a && x !== b);
+    placer.placeItem = realPlace;
+    manager._log = realLog;
+  }
+
   if (manager._watchdogTimer) clearInterval(manager._watchdogTimer);
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
