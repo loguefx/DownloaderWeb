@@ -167,6 +167,17 @@ async function main() {
   copyTo(goodMp4, staged2);
   await checkThrows('placeItem throws NO_SPACE', () => placer.placeItem(item2, staged2), 'NO_SPACE');
   check('staged file survived NO_SPACE', fs.existsSync(staged2));
+  {
+    let msg = '';
+    try { await placer.placeItem(item2, staged2); } catch (e) { msg = e.message; }
+    check('the message says WHY: free space vs the reserve (not just "is full")', /GB free, but it must keep \d+ GB free \(the reserve/.test(msg), msg);
+    const noMarker = path.join(DATA_DIR, 'lib', 'no-marker-' + Date.now());
+    fs.mkdirSync(noMarker, { recursive: true });
+    engineconfig.set({ reserveBytes: 0 });
+    let msg2 = '';
+    try { await placer.placeItem(Object.assign({}, item2, { library: { name: 'Anime', locations: [noMarker] } }), staged2); } catch (e) { msg2 = e.message; }
+    check('...and a folder without the marker file says so (and how to fix it)', /no \.mediadownloader marker file \(run Verify/.test(msg2), msg2);
+  }
   engineconfig.set({ reserveBytes: 0 });
 
   // ---- 5. service.libraryCheck ------------------------------------------------

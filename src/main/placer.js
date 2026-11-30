@@ -266,11 +266,51 @@ async function verifyLibrary(lib, opts = {}) {
   return { name: (lib && lib.name) || '', ok: anyOk, folders };
 }
 
-function noSpaceError(lib) {
+// Why each of a library's folders could not take a file of sizeBytes - the
+// "is full" message said nothing else, and a folder is also skipped when it
+// is not mounted, not writable, has no marker file, or keeps less than the
+// reserve free (50 GB by default: a drive with 30 GB free counted as full).
+const GB = 1024 ** 3;
+function folderReasons(lib, sizeBytes) {
+  const cfg = engineconfig.get();
+  const reserve = cfg.reserveBytes || 0;
+  const out = [];
+  for (const loc of (lib && lib.locations) || []) {
+    const enginePath = toEnginePath(loc, cfg.pathMappings);
+    const r = folderReady(enginePath);
+    const shown = enginePath === loc ? loc : `${loc} (= ${enginePath} on the engine PC)`;
+    let why;
+    if (!r.ready) {
+      why = r.reason === 'missing .mediadownloader marker file'
+        ? 'no .mediadownloader marker file (run Verify for this library in the plugin\'s Settings - it creates it)'
+        : r.reason === 'not mounted'
+          ? (enginePath === loc && /^\//.test(loc) && process.platform === 'win32'
+            ? 'a Jellyfin path with no path mapping to this PC (add one in the plugin\'s Settings > Path mappings)'
+            : 'not found / not mounted on the engine PC')
+          : `not usable (${r.reason})`;
+    } else if (r.freeUnknown) {
+      why = 'usable (free space not reported)';
+    } else if (r.free < sizeBytes + reserve) {
+      why = `${(r.free / GB).toFixed(1)} GB free, but it must keep ${(reserve / GB).toFixed(0)} GB free (the reserve in the plugin's Settings) plus this ${(sizeBytes / GB).toFixed(1)} GB file`;
+    } else {
+      why = `has room (${(r.free / GB).toFixed(1)} GB free)`;
+    }
+    out.push(`${shown}: ${why}`);
+  }
+  return out;
+}
+
+function noSpaceError(lib, sizeBytes = 0) {
+  let reasons = [];
+  try { reasons = folderReasons(lib, sizeBytes); } catch (e) { reasons = []; }
+  const name = (lib && lib.name) || 'Library';
   const err = new Error(
-    `${(lib && lib.name) || 'Library'} is full - add a drive in Jellyfin`
+    reasons.length
+      ? `No "${name}" folder can take it - ${reasons.join('; ')}`
+      : `${name} has no folders - add one in Jellyfin`
   );
   err.code = 'NO_SPACE';
+  err.reasons = reasons;
   return err;
 }
 
@@ -318,7 +358,7 @@ async function placeItem(item, stagedPath) {
   const pick = styled || pickFolder(job, meta, size);
   if (!pick) {
     library.audit('no-space', staged, job.name || 'library', { bytes: size });
-    throw noSpaceError(job);
+    throw noSpaceError(job, size);
   }
   if (pick.freeUnknown) {
     library.audit('free-space-unknown', staged, `${pick.folder} does not report its free space; placed without the reserve check`);

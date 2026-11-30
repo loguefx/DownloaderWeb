@@ -771,10 +771,11 @@ class DownloadManager extends EventEmitter {
         // other download could run.
         const libName = (item.library && item.library.name) || 'the library';
         this._noSpaceLoggedAt = this._noSpaceLoggedAt || {};
-        const waitingHere = this.items.filter((i) => i !== item && i.library && (i.library.name || '') === (item.library.name || '') && /is full/.test(i.error || '')).length + 1;
+        item._noSpace = true;
+        const waitingHere = this.items.filter((i) => i !== item && i._noSpace && i.library && (i.library.name || '') === (item.library.name || '')).length + 1;
         if (!this._noSpaceLoggedAt[libName] || Date.now() - this._noSpaceLoggedAt[libName] > 30 * 60000) {
           this._noSpaceLoggedAt[libName] = Date.now();
-          this._log(`${err.message}. ${waitingHere} finished episode(s) wait in staging for it (now "${item.label}"); they are placed once a drive has room - checked every 15 min. Other downloads keep going.`);
+          this._log(`${err.message}. ${waitingHere} finished episode(s) wait in staging for "${libName}" (now "${item.label}"); they are placed once a folder can take them - checked every 15 min. Other downloads keep going.`);
         }
         item.status = 'queued';
         item.error = `${err.message} - waiting in staging, checked every 15 min`;
@@ -785,6 +786,7 @@ class DownloadManager extends EventEmitter {
       }
       throw err;
     }
+    item._noSpace = false;
     item.finalPath = (result && result.finalPath) || finishedPath;
     item.status = 'done';
     item.progress = 1;

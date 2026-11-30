@@ -934,7 +934,7 @@ async function main() {
     const took = Date.now() - t0;
     check('it returns at once (no retry loop holding the worker)', ra && !ra.retry && ra.fatal === false && took < 2000, JSON.stringify([ra, took]));
     check('...held for 15 min, still queued (placed later, not re-downloaded)', a.status === 'queued' && a._notBefore - Date.now() > 14 * 60000 && /checked every 15 min/.test(a.error), JSON.stringify(a));
-    const full = logs.filter((l) => /is full/.test(l));
+    const full = logs.filter((l) => /is full|can take it/.test(l));
     check('one "full" line for the library, not one per try per episode', full.length === 1 && rb && rb.fatal === false, JSON.stringify(full));
     manager.items = manager.items.filter((x) => x !== a && x !== b);
     placer.placeItem = realPlace;
