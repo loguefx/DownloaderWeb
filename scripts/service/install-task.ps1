@@ -98,8 +98,10 @@ $settings = New-ScheduledTaskSettingsSet `
   -MultipleInstances IgnoreNew `
   -RestartCount 999 `
   -RestartInterval (New-TimeSpan -Minutes 1)
-# No execution time limit (the engine runs indefinitely).
-$settings.ExecutionTimeLimit = [TimeSpan]::Zero
+# No execution time limit (the engine runs indefinitely). Task Scheduler wants
+# the ISO form "PT0S"; assigning [TimeSpan]::Zero wrote "00:00:00", which
+# Register-ScheduledTask rejects ("incorrectly formatted or out of range").
+$settings.ExecutionTimeLimit = "PT0S"
 
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest
 
