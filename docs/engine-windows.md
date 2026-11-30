@@ -260,15 +260,27 @@ restarts it if it crashes.
    .\scripts\service\install-task.ps1
    ```
 
-   This creates the task **WebVideoDownloaderEngine** (trigger: at logon;
-   runs `electron <appdir> --engine`; logs to
-   `%APPDATA%\webvideodownloader\engine.log`; restarts 3× on failure; no time
-   limit).
+   This creates the task **WebVideoDownloaderEngine** (trigger: at logon).
+   It runs `scripts/engine-supervisor.js` with **no window**; the supervisor
+   runs `electron <appdir> --engine`, starts it again whenever it exits (5 s
+   later, backing off to 5 min if it keeps dying at once), keeps its output in
+   `%APPDATA%\webvideodownloader\engine.log` (4 × 20 MB) and writes **when and
+   why it stopped** (exit code in plain words + its last log lines) to
+   `engine-exits.log`. Add `-GitPull` to `git pull` before each start.
 
-3. Watch the log:
+   **Don't run the engine in Command Prompt for 24/7 use.** Clicking in a
+   Command Prompt window starts a text selection that *pauses* the program on
+   its next log line: the engine freezes and the plugin shows it **offline**
+   while the window is open. Closing the window, signing out or a Windows
+   Update restart stops it for good. Close that window before installing the
+   task (two engines fight over the port), and set the PC to never sleep.
+
+3. Watch the log, see why it last stopped, and check it from the plugin's side:
 
    ```powershell
    Get-Content -Tail 20 -Wait "$env:APPDATA\webvideodownloader\engine.log"
+   Get-Content -Tail 80 "$env:APPDATA\webvideodownloader\engine-exits.log"
+   node scripts\engine-check.js
    ```
 
 4. Remove it later:
@@ -284,9 +296,8 @@ restarts it if it crashes.
 >
 > [NSSM]: https://nssm.cc/
 
-The build plan's "running unattended" part (Part 12) also wants a daily "all
-good" message, a dead-man's switch, and log rotation. Those are on the later
-steps and not yet implemented.
+Log rotation and restart-with-reason are done (the supervisor); a daily
+summary line is in the activity log. A dead-man's switch is not implemented.
 
 ## Library safety (Part 11) — what the engine will and won't touch
 

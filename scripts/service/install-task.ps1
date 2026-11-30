@@ -11,19 +11,32 @@
 #   .\install-task.ps1                      # defaults: app dir = repo root
 #   .\install-task.ps1 -AppDir C:\apps\wvd # explicit app dir
 #
+#   .\install-task.ps1 -GitPull            # also git pull before each engine start
+#
 # What it does:
 #   - verifies the Electron binary exists in <AppDir>\node_modules\electron
 #   - creates task "WebVideoDownloaderEngine":
 #       trigger : at logon (for the current user)
-#       action  : cmd /c "<electron.exe>" "<AppDir>" --engine  >>  %APPDATA%\webvideodownloader\engine.log 2>&1
-#       policy  : run at highest privileges, restart 3x on failure, no time limit
+#       action  : node scripts\engine-supervisor.js, started with NO window
+#                 (run-hidden.vbs). The supervisor runs the engine, restarts
+#                 it whenever it exits, keeps its output in
+#                 %APPDATA%\webvideodownloader\engine.log (4 x 20 MB) and
+#                 writes why it ever stopped to engine-exits.log.
+#       policy  : run at highest privileges, one copy only, no time limit
 #   - starts it now (if the user is logged in)
+#
+# Why not Command Prompt: clicking in its window starts a text selection that
+# pauses the engine (the plugin then shows it offline although it is
+# running), and closing the window or a Windows Update restart stops it.
 #
 # Remove it with .\uninstall-task.ps1 (also run as Administrator).
 
 param(
-  [string]$AppDir = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path,
-  [string]$TaskName = "WebVideoDownloaderEngine"
+  # scripts\service -> the repo root is two levels up (it used to say three:
+  # the folder ABOVE the app).
+  [string]$AppDir = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path,
+  [string]$TaskName = "WebVideoDownloaderEngine",
+  [switch]$GitPull
 )
 
 $ErrorActionPreference = "Stop"
@@ -60,9 +73,21 @@ $logDir = Join-Path $env:APPDATA "webvideodownloader"
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $logFile = Join-Path $logDir "engine.log"
 
+# --- node + the supervisor ----------------------------------------------------
+$nodeExe = (Get-Command node -ErrorAction SilentlyContinue).Source
+if (-not $nodeExe) {
+  Write-Error "node.exe not found on PATH. Install Node.js (the same one you use for 'npm install')."
+  exit 1
+}
+$supervisor = Join-Path $AppDir "scripts\engine-supervisor.js"
+$hidden = Join-Path $AppDir "scripts\service\run-hidden.vbs"
+foreach ($f in @($supervisor, $hidden)) {
+  if (-not (Test-Path -LiteralPath $f)) { Write-Error "Missing $f - pull the latest code first."; exit 1 }
+}
+
 # --- build the task ------------------------------------------------------------
-$cmdArgs = "/c `"$electronExe`" `"$AppDir`" --engine >> `"$logFile`" 2>&1"
-$action = New-ScheduledTaskAction -Execute "cmd.exe" -Argument $cmdArgs -WorkingDirectory $AppDir
+$vbsArgs = "`"$hidden`" `"$nodeExe`" `"$supervisor`"" + $(if ($GitPull) { " --git-pull" } else { "" })
+$action = New-ScheduledTaskAction -Execute "wscript.exe" -Argument $vbsArgs -WorkingDirectory $AppDir
 
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERDOMAIN\$env:USERNAME
 
@@ -70,7 +95,8 @@ $settings = New-ScheduledTaskSettingsSet `
   -AllowStartIfOnBatteries `
   -DontStopIfGoingOnBatteries `
   -StartWhenAvailable `
-  -RestartCount 3 `
+  -MultipleInstances IgnoreNew `
+  -RestartCount 999 `
   -RestartInterval (New-TimeSpan -Minutes 1)
 # No execution time limit (the engine runs indefinitely).
 $settings.ExecutionTimeLimit = [TimeSpan]::Zero
@@ -94,6 +120,11 @@ Write-Host "Task '$TaskName' installed." -ForegroundColor Green
 Write-Host "  App dir : $AppDir"
 Write-Host "  Log file: $logFile"
 Write-Host "  Trigger : at logon for $env:USERNAME (needs Windows auto-logon for unattended use)"
+Write-Host "  Stops   : $(Join-Path $logDir 'engine-exits.log') says when and why"
+Write-Host ""
+Write-Host "Before starting it: close the engine's Command Prompt window if one is still running" -ForegroundColor Yellow
+Write-Host "(two engines fight over the port). Also make sure this PC never sleeps:" -ForegroundColor Yellow
+Write-Host "  Settings > System > Power > Sleep: Never   (or: powercfg /change standby-timeout-ac 0)" -ForegroundColor Yellow
 Write-Host ""
 
 # --- optional: start now -------------------------------------------------------

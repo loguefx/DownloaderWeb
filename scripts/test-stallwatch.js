@@ -1,0 +1,32 @@
+'use strict';
+// A frozen engine answers nothing (the plugin shows "offline"): each freeze
+// is logged with what the engine was busy with, and kept for /api/health.
+const path = require('path');
+const sw = require(path.join(__dirname, '..', 'src', 'main', 'stallwatch.js'));
+
+let passed = 0;
+let failed = 0;
+const check = (name, cond, extra) => {
+  if (cond) { passed += 1; console.log(`  ok    ${name}`); } else { failed += 1; console.log(`  FAIL  ${name}${extra ? ' -- ' + extra : ''}`); }
+};
+
+async function main() {
+  const logs = [];
+  sw.start((m) => logs.push(m));
+  const done = sw.doing('daily check: "Devils\' Crest"');
+  check('what the engine is busy with is reported', /Devils' Crest/.test(sw.summary().busyNow));
+  // Hold the thread for 6 s, as a slow network drive does.
+  const until = Date.now() + 6000;
+  while (Date.now() < until) { /* frozen */ }
+  await new Promise((r) => setTimeout(r, 1500));
+  done();
+  const s = sw.summary();
+  check('a 6 s freeze is caught and logged with what it was doing', s.count24h === 1 && s.last.secs >= 5 && /Devils' Crest/.test(s.last.doing) && logs.some((l) => /froze for \d+ s.*Devils' Crest/.test(l)), JSON.stringify([s, logs]));
+  check('the label is gone once that work is done', sw.summary().busyNow === '');
+  await new Promise((r) => setTimeout(r, 1500));
+  check('normal running is not a freeze', sw.summary().count24h === 1);
+  sw.stop();
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+}
+main().catch((e) => { console.error('HARNESS ERROR:', (e && e.stack) || e); process.exit(1); });

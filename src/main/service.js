@@ -359,7 +359,10 @@ function health() {
     readOnly: library.isReadOnly(),
     queue: queueCounts(),
     staging: stagingInfo(),
-    cloudflare: { configured: cfsolve.enabled(), solverUrl: cfsolve.solverBase() }
+    cloudflare: { configured: cfsolve.enabled(), solverUrl: cfsolve.solverBase() },
+    // Engine freezes in the last 24 h (stallwatch.js): while frozen nothing
+    // answers and the plugin shows the engine offline.
+    freezes: (() => { try { return require('./stallwatch').summary(); } catch (e) { return null; } })()
   };
 }
 
@@ -811,12 +814,15 @@ let stagingTimer = null;
 function startStagingAutoClean() {
   if (stagingTimer) return;
   const run = () => {
+    const done = require('./stallwatch').doing('daily staging cleanup (checks each staging file against the library drives)');
     try {
       const r = stagingReport({ apply: true, minAgeMs: 24 * 3600 * 1000 });
       const c = r && r.cleaned;
       if (c && c.deleted) onLog(`Staging cleanup: ${c.deleted} leftover(s) removed, ${(c.freedBytes / 1024 ** 3).toFixed(1)} GB freed (only copies already in the library and day-old leftovers).`);
     } catch (e) {
       onLog('Staging cleanup skipped: ' + ((e && e.message) || e));
+    } finally {
+      done();
     }
   };
   const first = setTimeout(run, 30 * 60 * 1000);
@@ -881,6 +887,14 @@ function waitingList() {
 }
 
 async function reconcileWaiting() {
+  const done = require('./stallwatch').doing('waiting-for-dub list: checking the library drives');
+  try {
+    return await reconcileWaitingInner();
+  } finally {
+    done();
+  }
+}
+async function reconcileWaitingInner() {
   const items = pending.list();
   if (!items.length) return { removed: 0 };
   const idOf = (x) => pending.constructor.identity(x);

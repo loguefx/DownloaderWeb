@@ -520,6 +520,9 @@ app.whenReady().then(() => {
   // wireEvents() already forwards to the window - passing onLog here showed
   // each watcher line twice.
   watcher.start();
+  // Logs every freeze of the engine (and what it was busy with): a frozen
+  // engine answers nothing, and the plugin shows it as offline.
+  try { require('./stallwatch').start((m) => manager._log(m)); } catch (e) { /* diagnostics only */ }
   // Vidsrc's own steps, checked every few hours (Overview > Sources).
   // Vidsrc's API token through a real browser when its pages stop showing it.
   try { require('./vidsrcbrowser').register(); } catch (e) { /* optional */ }

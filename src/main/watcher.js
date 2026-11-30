@@ -18,6 +18,7 @@ const STUCK_PASS_MS = 6 * 60 * 60 * 1000; // a pass running this long is stuck
 const SERIES_CAP_MS = 10 * 60 * 1000; // one watched title, at most
 const ENTRY_CAP_MS = 3 * 60 * 1000; // one waiting episode's dub lookup, at most
 const CAPPED = Symbol('capped');
+const stallwatch = require('./stallwatch');
 const fmtSecs = (s) => (s < 90 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`);
 
 // The episodes of a season that have aired by `today` (YYYY-MM-DD). An
@@ -205,6 +206,7 @@ class Watcher {
           // best effort - the legacy path still works without it
         }
       }
+      const busyDone = stallwatch.doing(`daily check: "${s.series}" (library drives, then the anime sites)`);
       try {
         if (s.movie) {
           await this._capped(this.checkMovie(s, dryRun), this.seriesCapMs || SERIES_CAP_MS, () => this.onLog(`"${s.series}": check took too long - moved on (tried again next pass).`));
@@ -220,6 +222,8 @@ class Watcher {
         }
       } catch (e) {
         this.onLog(`Schedule check failed for "${s.series}": ${e.message}`);
+      } finally {
+        busyDone();
       }
     }
     this.onLog('Schedule check complete.');
@@ -792,6 +796,8 @@ class Watcher {
     const dubstatus = require('./dubstatus');
     const out = [];
     const seen = new Map(); // tmdb|season -> row: one title watched twice is audited once
+    const auditDone = stallwatch.doing('missed-episode check (scripts/missed-episodes.js)');
+    try {
     for (const s of entries) {
       const dk = s.tmdb ? `${s.tmdb}|${Number(s.season) || ''}` : '';
       if (dk && seen.has(dk)) {
@@ -874,6 +880,9 @@ class Watcher {
         row.note = 'audit failed: ' + ((e && e.message) || e);
       }
     }
+    } finally {
+      auditDone();
+    }
     return {
       audited: out.length,
       series: out,
@@ -939,6 +948,8 @@ class Watcher {
       // minutes after "Checking N pending dub(s)".
       if (spec.series !== lastSeries) {
         lastSeries = spec.series;
+        if (this._waitBusyDone) this._waitBusyDone();
+        this._waitBusyDone = stallwatch.doing(`waiting-for-dub check: "${spec.series}"`);
         const n = items.filter((x) => x.series === spec.series).length;
         this.onLog(`Waiting for dub: checking "${spec.series}" (${n} episode${n === 1 ? '' : 's'})...`);
       }
@@ -1079,6 +1090,7 @@ class Watcher {
         }
       }
     }
+    if (this._waitBusyDone) { this._waitBusyDone(); this._waitBusyDone = null; }
     for (const t of dubTally.values()) {
       const out = t.released.length
         ? `English dub out for E${t.released.join(', E')} - queued` + (t.inQueue ? ` (${t.inQueue} more already in the queue)` : '')
