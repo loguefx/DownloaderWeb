@@ -72,7 +72,10 @@ function explain(code, signal) {
     0xC0000017: 'CRASHED (out of memory)',
     0xC000013A: 'stopped by Ctrl+C or its console window closing',
     0x40010004: 'stopped because Windows is shutting down / the user signed out',
-    0xE0434352: 'CRASHED (unhandled error)'
+    0xE0434352: 'CRASHED (unhandled error)',
+    // TerminateProcess(-1): what Stop-Process -Force and Task Manager's
+    // "End task" leave behind - a kill from outside, not a crash.
+    0xFFFFFFFF: 'killed from outside (Stop-Process, Task Manager "End task", or another program) - not a crash'
   };
   if (u != null && known[u] != null) return `${known[u]} [exit code ${code}]`;
   if (u != null && u >= 0xC0000000) return `CRASHED (Windows error 0x${u.toString(16).toUpperCase()}) [exit code ${code}]`;

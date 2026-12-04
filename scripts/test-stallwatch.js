@@ -26,6 +26,11 @@ async function main() {
   await new Promise((r) => setTimeout(r, 1500));
   check('normal running is not a freeze', sw.summary().count24h === 1);
   sw.stop();
+  {
+    const { explain } = require('./engine-supervisor.js');
+    check('supervisor: exit -1 (Stop-Process / End task) is a kill, not a crash', /killed from outside/.test(explain(4294967295)) && !/CRASHED/.test(explain(4294967295)));
+    check('supervisor: a real access violation is still a crash', /CRASHED/.test(explain(0xC0000005)));
+  }
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }
