@@ -236,10 +236,8 @@ function stagingMeta(root, file) {
   return { series, season: season != null ? season : null, episode: episode != null ? episode : null };
 }
 
-function stagingReport(opts = {}) {
-  const root = engineconfig.stagingPath();
-  const info = stagingInfo();
-  const files = stagingWalk(root);
+// Staging paths owned by queue items that are not finished -> (path) -> owner|undefined.
+function stagingOwners() {
   // Paths owned by queue items that are not finished (a retry resumes from
   // the .part / capture folder next to the final path).
   const owned = [];
@@ -266,6 +264,14 @@ function stagingReport(opts = {}) {
     const c = canon(p);
     return owned.find((o) => c === o.key || c.startsWith(o.key + '.') || c.startsWith(o.key + path.sep));
   };
+  return ownerOf;
+}
+
+function stagingReport(opts = {}) {
+  const root = engineconfig.stagingPath();
+  const info = stagingInfo();
+  const files = stagingWalk(root);
+  const ownerOf = stagingOwners();
   const libRoots = knownLibraryRoots();
   const groups = { active: [], inLibrary: [], junk: [], unplaced: [], other: [] };
   organizer.withScanCache(() => {
@@ -896,16 +902,31 @@ async function placeStranded() {
         try { fs.unlinkSync(f.path); } catch (e) { /* ignore */ }
       }
     }
-    const rows = stagingReport({}).groups.unplaced.files;
+    // One file at a time, yielding between them: one pass over every file
+    // against every network library folder held the engine for 30-40 s at
+    // a time (the plugin showed it offline).
+    const ownerOf = stagingOwners();
+    const rows = stagingWalk(root).filter((f) => !f.dir && STAGING_VIDEO.test(f.path) && !STAGING_JUNK.test(f.path) && !ownerOf(f.path));
     if (!rows.length) return out;
     const libs = strandedLibraries();
     const watch = (() => { try { return schedule.list(); } catch (e) { return []; } })();
     const full = new Set();
+    const seriesHere = new Map(); // "<folder>|<series>" -> bool, once per run
+    const hasSeries = (loc, meta) => {
+      const k = loc + '|' + meta.series;
+      if (!seriesHere.has(k)) {
+        let hit = false;
+        try { hit = !!organizer.existingSeriesFolder(placer.toEnginePath(loc), meta); } catch (e) { hit = false; }
+        seriesHere.set(k, hit);
+      }
+      return seriesHere.get(k);
+    };
     for (const row of rows) {
+      await new Promise((r) => setTimeout(r, 250));
       const file = row.path;
+      if (!fs.existsSync(file)) continue;
       // Picked up by a queue item meanwhile (it places it itself).
-      const c = path.resolve(file).toLowerCase();
-      if ((manager.items || []).some((it) => it.status !== 'done' && it.finalPath && path.resolve(String(it.finalPath)).toLowerCase() === c)) continue;
+      if (stagingOwners()(file)) continue;
       const meta = stagingMeta(root, file);
       if (!meta || meta.episode == null) { out.left += 1; continue; }
       let note = null;
@@ -917,9 +938,7 @@ async function placeStranded() {
         if (w) { lib = w.library; tmdb = tmdb || w.tmdb; }
       }
       if (!lib) {
-        const hits = libs.filter((l) => l.locations.some((loc) => {
-          try { return !!organizer.existingSeriesFolder(placer.toEnginePath(loc), meta); } catch (e) { return false; }
-        }));
+        const hits = libs.filter((l) => l.locations.some((loc) => hasSeries(loc, meta)));
         if (hits.length === 1) lib = hits[0];
       }
       if (!lib) {
@@ -929,6 +948,16 @@ async function placeStranded() {
       }
       const libName = lib.name || 'the library';
       if (full.has(libName)) { out.left += 1; continue; }
+      // Already on one of this library's drives: not placed twice (the
+      // daily staging cleanup removes the copy).
+      let have = null;
+      organizer.withScanCache(() => {
+        for (const loc of lib.locations) {
+          try { have = organizer.existingEpisodeFile(placer.toEnginePath(loc), meta); } catch (e) { have = null; }
+          if (have) break;
+        }
+      });
+      if (have) continue;
       const item = {
         library: lib,
         series: (note && note.series) || meta.series,
@@ -1061,9 +1090,10 @@ async function reconcileWaitingInner() {
   const states = {};
   const removedLabels = [];
   await organizer.withScanCacheAsync(async () => {
-    let n = 0;
     for (const it of items) {
-      if ((n += 1) % 20 === 0) await new Promise((r) => setImmediate(r));
+      // Yield after every entry: each one reads folders on the network
+      // drives, and 20 in a row held the engine for up to 18 s.
+      await new Promise((r) => setImmediate(r));
       states[it.key] = busy.has(idOf(it)) ? 'downloading' : 'waiting';
       const meta = { series: it.series, season: it.season, episode: it.episode };
       if (/^\d+$/.test(String(it.tmdb || '').trim())) {
