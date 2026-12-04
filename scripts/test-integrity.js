@@ -54,6 +54,16 @@ function playlist(segs, name) {
 }
 
 async function main() {
+  // [AE] the audio ending early the same way on two servers is the episode itself.
+  {
+    const { audioEndsEarly } = require(path.join(REPO, 'src/main/integrity.js'));
+    const p = (n) => [`audio stops before the video by ${n} s`];
+    check('AE first try: remembered, not kept', JSON.stringify(audioEndsEarly(p('7.9'), undefined)) === '{"short":7.9,"keep":false}');
+    check('AE same end on the next server: kept', audioEndsEarly(p('7.7'), 7.9).keep === true);
+    check('AE different end: not kept', audioEndsEarly(p('3.3'), 7.9).keep === false);
+    check('AE over 15 s: never kept', audioEndsEarly(p('19.2'), 19.2).keep === false && audioEndsEarly(p('19.2'), 19.2).short === null);
+    check('AE with another problem: not kept', audioEndsEarly([p('7.9')[0], '11.4 s missing (file 22:53, source 23:04)'], 7.9).keep === false);
+  }
   if (spawnSync('ffmpeg', ['-version']).status !== 0) {
     check('ffmpeg available', false, 'ffmpeg not on PATH');
     return finish();

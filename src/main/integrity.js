@@ -309,4 +309,17 @@ function record(file, result, ctx = {}, dir = null) {
   }
 }
 
-module.exports = { checkIntegrity, scanPackets, report, record, segmentAt, LIMITS };
+// The audio ending a few seconds before the picture is the ONLY problem,
+// and the previous try (another server) ended within 0.5 s of the same
+// spot: that is how the episode itself is made (Naruto Shippuden: 7.9 s on
+// every server, 15 tries an episode), not a lost segment.
+// -> { short: seconds|null, keep: boolean }
+function audioEndsEarly(problems, before) {
+  const m = (problems || []).length === 1 ? /^audio stops before the video by ([\d.]+) s$/.exec(problems[0]) : null;
+  const short = m ? Number(m[1]) : NaN;
+  if (!(short > 0 && short <= 15)) return { short: null, keep: false };
+  return { short, keep: Number.isFinite(before) && Math.abs(before - short) <= 0.5 };
+}
+
+module.exports = {
+  audioEndsEarly, checkIntegrity, scanPackets, report, record, segmentAt, LIMITS };

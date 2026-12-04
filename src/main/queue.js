@@ -1528,6 +1528,19 @@ class DownloadManager extends EventEmitter {
           };
           for (const line of integrity.report(integ, ctx)) this._log(line);
           integrity.record(finalPath, integ, ctx);
+          // The ONLY problem is the audio ending a few seconds before the
+          // picture, and the previous try (another server) ended the same
+          // way to within half a second: that is how the episode itself is
+          // made (Naruto Shippuden: 7.9 s on every server, 15 tries an
+          // episode, ~45 min each), not a lost segment - keep it.
+          if (!integ.ok) {
+            const end = integrity.audioEndsEarly(integ.problems, item._audioEndsEarly);
+            if (end.short != null) item._audioEndsEarly = end.short;
+            if (end.keep) {
+              this._log(`"${item.label}": the audio ends ${end.short.toFixed(1)} s before the picture on every server tried - that is the episode itself, not a broken download; keeping it.`);
+              integ.ok = true;
+            }
+          }
           if (!integ.ok) {
             this._dropShortFile(partPath);
             // The same server serves the same broken file again (One Piece

@@ -271,6 +271,22 @@ async function verifyLibrary(lib, opts = {}) {
 // is not mounted, not writable, has no marker file, or keeps less than the
 // reserve free (50 GB by default: a drive with 30 GB free counted as full).
 const GB = 1024 ** 3;
+// Is this engine running as administrator (Windows)? A mapped network drive
+// (net use / File Explorer "Map network drive") belongs to the normal,
+// non-administrator sign-in: an administrator program does not see its
+// drive letter at all. Asked once ("net session" needs admin to succeed).
+let elevated = null;
+function isElevated() {
+  if (process.platform !== 'win32') return false;
+  if (elevated == null) {
+    try {
+      elevated = require('child_process').spawnSync('net', ['session'], { windowsHide: true, timeout: 5000 }).status === 0;
+    } catch (e) {
+      elevated = false;
+    }
+  }
+  return elevated;
+}
 function folderReasons(lib, sizeBytes) {
   const cfg = engineconfig.get();
   const reserve = cfg.reserveBytes || 0;
@@ -286,7 +302,9 @@ function folderReasons(lib, sizeBytes) {
         : r.reason === 'not mounted'
           ? (enginePath === loc && /^\//.test(loc) && process.platform === 'win32'
             ? 'a Jellyfin path with no path mapping to this PC (add one in the plugin\'s Settings > Path mappings)'
-            : 'not found / not mounted on the engine PC')
+            : (process.platform === 'win32' && /^[A-Za-z]:/.test(enginePath) && isElevated()
+              ? `drive ${enginePath.slice(0, 2).toUpperCase()} is not visible to the engine: it runs as administrator, and Windows hides mapped network drives from administrator programs (re-run scripts\\service\\install-task.ps1 from this update - it runs the engine as you, not as administrator)`
+              : 'not found / not mounted on the engine PC'))
           : `not usable (${r.reason})`;
     } else if (r.freeUnknown) {
       why = 'usable (free space not reported)';

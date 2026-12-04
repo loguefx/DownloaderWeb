@@ -103,7 +103,11 @@ $settings = New-ScheduledTaskSettingsSet `
 # Register-ScheduledTask rejects ("incorrectly formatted or out of range").
 $settings.ExecutionTimeLimit = "PT0S"
 
-$principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest
+# Runs as you WITHOUT administrator rights ("Limited"). Windows hides mapped
+# network drives (the NAS library folders, e.g. A:\Anime) from programs run
+# as administrator: with "Highest" the engine saw none of them, every
+# finished episode stayed in staging and staging filled up.
+$principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
 
 # Replace any existing task of the same name.
 $existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
