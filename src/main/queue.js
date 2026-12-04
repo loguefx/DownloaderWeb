@@ -777,6 +777,15 @@ class DownloadManager extends EventEmitter {
           this._noSpaceLoggedAt[libName] = Date.now();
           this._log(`${err.message}. ${waitingHere} finished episode(s) wait in staging for "${libName}" (now "${item.label}"); they are placed once a folder can take them - checked every 15 min. Other downloads keep going.`);
         }
+        // A note next to the file: if the engine restarts (the queue starts
+        // empty), service.placeStranded still knows which library it is for.
+        try {
+          fs.writeFileSync(finishedPath + '.place.json', JSON.stringify({
+            library: item.library, series: item.series, season: item.season, episode: item.episode,
+            tmdb: item.tmdb || null, episodeName: item.episodeName || '', minHeight: item.minHeight || 0,
+            presenceAlt: item.presenceAlt || null, label: item.label
+          }));
+        } catch (e) { /* the watch list / library folder fallback still applies */ }
         item.status = 'queued';
         item.error = `${err.message} - waiting in staging, checked every 15 min`;
         item._notBefore = Date.now() + 15 * 60000;

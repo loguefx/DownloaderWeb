@@ -860,8 +860,114 @@ async function runJob(job) {
 // Daily: delete only what the manual cleanup would (copies already in the
 // library, leftovers no queue item owns), and only leftovers older than a
 // day. Logged when it freed anything.
+// ---- finished episodes left in staging ----
+// The queue starts empty after a restart. A finished, checked episode that
+// was still waiting for a library folder then belonged to nothing: no one
+// placed it, and 184 of them (Naruto Shippuden, Link Click...) filled the
+// staging drive until every new download was held. These are placed here:
+// the library comes from the note the queue leaves next to the file
+// (<file>.place.json), else the watch-list entry of that show, else the one
+// library that already has a folder for it. Nothing is ever deleted unplaced.
+const PLACE_NOTE = '.place.json';
+let strandedBusy = false;
+function strandedLibraries() {
+  const libs = new Map();
+  const add = (l) => {
+    if (!l || !Array.isArray(l.locations) || !l.locations.length) return;
+    const k = l.name || l.id || l.locations.join('|');
+    const prev = libs.get(k);
+    if (!prev || prev.locations.length < l.locations.length) libs.set(k, l);
+  };
+  try { schedule.list().forEach((x) => add(x.library)); } catch (e) { /* none */ }
+  try { pending.list().forEach((x) => add(x.library)); } catch (e) { /* none */ }
+  for (const it of manager.items || []) add(it.library);
+  return [...libs.values()];
+}
+async function placeStranded() {
+  if (strandedBusy) return { placed: 0, left: 0, busy: true };
+  strandedBusy = true;
+  const done = require('./stallwatch').doing('placing finished episodes left in staging');
+  const out = { placed: 0, left: 0, unknown: [] };
+  try {
+    const root = engineconfig.stagingPath();
+    // Notes whose file is gone (placed by the queue itself): drop them.
+    for (const f of stagingWalk(root)) {
+      if (!f.dir && f.path.endsWith(PLACE_NOTE) && !fs.existsSync(f.path.slice(0, -PLACE_NOTE.length))) {
+        try { fs.unlinkSync(f.path); } catch (e) { /* ignore */ }
+      }
+    }
+    const rows = stagingReport({}).groups.unplaced.files;
+    if (!rows.length) return out;
+    const libs = strandedLibraries();
+    const watch = (() => { try { return schedule.list(); } catch (e) { return []; } })();
+    const full = new Set();
+    for (const row of rows) {
+      const file = row.path;
+      // Picked up by a queue item meanwhile (it places it itself).
+      const c = path.resolve(file).toLowerCase();
+      if ((manager.items || []).some((it) => it.status !== 'done' && it.finalPath && path.resolve(String(it.finalPath)).toLowerCase() === c)) continue;
+      const meta = stagingMeta(root, file);
+      if (!meta || meta.episode == null) { out.left += 1; continue; }
+      let note = null;
+      try { note = JSON.parse(fs.readFileSync(file + PLACE_NOTE, 'utf8')); } catch (e) { note = null; }
+      let lib = note && note.library;
+      let tmdb = note && note.tmdb;
+      if (!lib) {
+        const w = watch.find((x) => x.library && showName(x.series) === showName(meta.series));
+        if (w) { lib = w.library; tmdb = tmdb || w.tmdb; }
+      }
+      if (!lib) {
+        const hits = libs.filter((l) => l.locations.some((loc) => {
+          try { return !!organizer.existingSeriesFolder(placer.toEnginePath(loc), meta); } catch (e) { return false; }
+        }));
+        if (hits.length === 1) lib = hits[0];
+      }
+      if (!lib) {
+        out.left += 1;
+        if (!out.unknown.includes(meta.series)) out.unknown.push(meta.series);
+        continue;
+      }
+      const libName = lib.name || 'the library';
+      if (full.has(libName)) { out.left += 1; continue; }
+      const item = {
+        library: lib,
+        series: (note && note.series) || meta.series,
+        season: note && note.season != null ? note.season : meta.season,
+        episode: note && note.episode != null ? note.episode : meta.episode,
+        tmdb: tmdb || null,
+        episodeName: (note && note.episodeName) || '',
+        minHeight: (note && note.minHeight) || 0,
+        presenceAlt: (note && note.presenceAlt) || undefined
+      };
+      try {
+        await placer.placeItem(item, file);
+        out.placed += 1;
+        try { fs.unlinkSync(file + PLACE_NOTE); } catch (e) { /* none */ }
+      } catch (e) {
+        out.left += 1;
+        if (e && e.code === 'NO_SPACE') full.add(libName);
+        else onLog(`Could not place "${path.basename(file)}" from staging: ${(e && e.message) || e}`);
+      }
+    }
+    if (out.placed) onLog(`Placed ${out.placed} finished episode(s) that were waiting in staging onto the library${out.left ? `; ${out.left} still wait` : ''}.`);
+    if (out.unknown.length) onLog(`Staging holds finished episodes of ${out.unknown.slice(0, 5).map((x) => `"${x}"`).join(', ')}${out.unknown.length > 5 ? ` and ${out.unknown.length - 5} more show(s)` : ''} with no library known (not on the watch list, no folder for it yet) - left in staging.`);
+    return out;
+  } finally {
+    done();
+    strandedBusy = false;
+  }
+}
+
 let stagingTimer = null;
+let strandedTimer = null;
 function startStagingAutoClean() {
+  if (!strandedTimer) {
+    const go = () => { placeStranded().catch((e) => onLog('Placing staged episodes failed: ' + ((e && e.message) || e))); };
+    const firstPlace = setTimeout(go, 2 * 60 * 1000);
+    if (firstPlace.unref) firstPlace.unref();
+    strandedTimer = setInterval(go, 15 * 60 * 1000);
+    if (strandedTimer.unref) strandedTimer.unref();
+  }
   if (stagingTimer) return;
   const run = () => {
     const done = require('./stallwatch').doing('daily staging cleanup (checks each staging file against the library drives)');
@@ -1840,6 +1946,8 @@ async function sourcesHealthFresh() {
 }
 
 module.exports = {
+  placeStranded,
+  PLACE_NOTE,
   doctor,
   health,
   title,

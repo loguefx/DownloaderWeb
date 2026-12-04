@@ -244,6 +244,24 @@ async function main() {
   check('missing share not writable, round-trip not run', vdNope && vdNope.writable === false && vdNope.roundTrip && vdNope.roundTrip.ok === false, JSON.stringify(vdNope));
   engineconfig.set({ pathMappings: [{ jellyfin: '\\\\nas\\anime', engine: DATA_DIR + '/lib/anime' }] });
 
+  // ---- 5b. finished episodes left in staging after a restart ----------------
+  console.log('\n[5b] placeStranded: staging leftovers reach the library');
+  {
+    const st1 = organizer.expectedPath(staging, { series: 'Stranded Show', season: 1, episode: 1 }, '.mp4');
+    copyTo(goodMp4, st1);
+    fs.writeFileSync(st1 + service.PLACE_NOTE, JSON.stringify({ library: { name: 'Anime', locations: [libB] }, series: 'Stranded Show', season: 1, episode: 1 }));
+    const orphan = organizer.expectedPath(staging, { series: 'Nobody Knows Show', season: 1, episode: 1 }, '.mp4');
+    copyTo(goodMp4, orphan);
+    const staleNote = organizer.expectedPath(staging, { series: 'Stranded Show', season: 1, episode: 9 }, '.mp4') + service.PLACE_NOTE;
+    fs.writeFileSync(staleNote, '{}');
+    const r = await service.placeStranded();
+    check('the noted episode is placed on its library', fs.existsSync(path.join(libB, 'Stranded Show', 'Season 1', 'Stranded Show S1E1.mp4')) && !fs.existsSync(st1), JSON.stringify(r));
+    check('...and its note is removed', !fs.existsSync(st1 + service.PLACE_NOTE));
+    check('an episode with no known library stays in staging (never deleted)', fs.existsSync(orphan) && r.unknown.includes('Nobody Knows Show'), JSON.stringify(r));
+    check('a note whose file is gone is removed', !fs.existsSync(staleNote));
+    fs.rmSync(path.join(staging, 'Nobody Knows Show'), { recursive: true, force: true });
+  }
+
   // ---- 6. HTTP API -------------------------------------------------------------
   console.log('\n[6] HTTP API');
   // Make discovery fail fast instead of hanging on the shim.
