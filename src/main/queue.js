@@ -1344,6 +1344,12 @@ class DownloadManager extends EventEmitter {
               try {
                 item.onUnavailable({ status: 'failed', reason });
                 item.error = `${reason} - tried again by tomorrow's waiting-for-dub check`;
+                // No source had a dub at all: a saved Anime Village "dubbed"
+                // must not queue it again tomorrow (HELL MODE S2).
+                if (/no dub copy/i.test(String(reason || ''))) {
+                  const n = require('./dubstatus').forgetAnimevillageDub(item.series, item.episode);
+                  if (n) this._log(`"${item.label}": Anime Village's saved "dubbed" answer was wrong (no dub found) - dropped; it is asked again next time.`);
+                }
                 this._emit();
               } catch (e) {
                 // bookkeeping only

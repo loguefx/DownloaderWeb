@@ -135,6 +135,14 @@ function downMinutesLeft() {
 
 // The API's answer, retried while it is missing or an { error } (the site's
 // backend is often briefly "down").
+// The site's own error for a stream request ("Streaming server down": HTTP
+// 503 on every DUB and SUB stream, both servers, Dec 2026, while search and
+// episode lists still answered). Kept so the health row and the failure
+// reason say THAT, not "answering" / "stream did not load".
+let streamDown = null; // { at, error }
+function streamProblem(maxAgeMs = 6 * 3600 * 1000) {
+  return streamDown && Date.now() - streamDown.at < maxAgeMs ? streamDown : null;
+}
 async function getJson(pathAndQuery, { tries = 3, ok = (o) => o && !o.error } = {}) {
   let answered = false;
   for (let i = 0; i < tries; i++) {
@@ -143,6 +151,7 @@ async function getJson(pathAndQuery, { tries = 3, ok = (o) => o && !o.error } = 
       answered = true;
       downUntil = 0;
     }
+    if (o && o.error && /^\/api\/stream\//.test(pathAndQuery)) streamDown = { at: Date.now(), error: String(o.error).slice(0, 80) };
     if (ok(o)) return o;
     if (i < tries - 1) await pauseMs(1500 * (i + 1));
   }
@@ -278,9 +287,46 @@ function episodes(id) {
     if (!o) return null;
     // Whole episodes only (a "10.5" recap is never the episode asked for).
     return o.episodes
-      .map((e) => ({ number: Number(e.number), epId: String(e.id || '').split('?ep=')[1] || '' }))
+      .map((e) => ({ number: Number(e.number), epId: String(e.id || '').split('?ep=')[1] || '', slug: String(e.id || '').split('?ep=')[0] }))
       .filter((e) => Number.isInteger(e.number) && e.number > 0 && e.epId);
   });
+}
+
+// Is this episode list really the show's? The list is the site's own
+// mapping, and it can be another show: "Link Click Season 3" (AniList
+// 191832) listed "jack-of-all-trades-party-of-none" episodes (Dec 2026) -
+// its "dubbed" answers were that show's, and a download would have been
+// that show's episode. The list's slug must share a real word with one of
+// the show's names (English, romaji, synonyms). No slug words: trusted.
+const SLUG_STOP = new Set(['season', 'the', 'and', 'with', 'for', 'from', 'part', 'arc', 'final', 'new', 'series', 'anime', 'movie', 'special', 'episode', 'nth', 'second', 'third', 'fourth', 'fifth', 'cour', 'dub', 'sub']);
+function slugNamesShow(slug, names) {
+  const words = String(slug || '').toLowerCase().split('-').filter((w) => /^[a-z]+$/.test(w) && w.length >= 3 && !SLUG_STOP.has(w));
+  if (!words.length) return true;
+  const have = new Set();
+  for (const n of names || []) {
+    const ws = norm(n).split(' ').filter(Boolean);
+    ws.forEach((w, i) => {
+      have.add(w);
+      if (ws[i + 1]) have.add(w + ws[i + 1]); // "hai settei" = "haisettei"
+    });
+  }
+  if (![...have].some((w) => w.length >= 3)) return true;
+  // MOST of the slug's words are the show's: one shared word is not enough
+  // ("Blue Box Season 2" listed "grand-blue-dreaming-season-2").
+  const hits = words.filter((w) => have.has(w)).length;
+  return hits * 2 > words.length;
+}
+// The show's episodes, or null when the list is unreadable OR belongs to
+// another show (then nothing of it is used).
+async function showEpisodes(show, onMismatch = null) {
+  const eps = await episodes(show.id);
+  // A catalog id is itself the show's slug: its words are the show's too.
+  const names = isSlug(String(show.id)) ? [...(show.names || []), String(show.id).replace(/-/g, ' ')] : show.names;
+  if (eps && eps.length && !slugNamesShow(eps[0].slug, names)) {
+    if (onMismatch) onMismatch(eps[0].slug);
+    return { eps: null, mismatch: eps[0].slug };
+  }
+  return { eps, mismatch: null };
 }
 
 // The show's own summary: { hasDub, hasSub, totalEpisodes } (null when
@@ -331,7 +377,7 @@ async function findShowBy(title, season = 1, names = [], ctx = {}) {
         const again = pickShow((await search(n)) || [], [...all, ...show.names], season);
         if (again && again.slug) return again;
       }
-      const eps = await episodes(show.id);
+      const { eps } = await showEpisodes(show);
       if (eps && eps.length) return show;
     }
   }
@@ -347,6 +393,7 @@ async function stream(showId, epId, category) {
       { tries: 2, ok: (x) => x && Array.isArray(x.sources) && x.sources.length && x.sources[0].url }
     );
     if (o) {
+      streamDown = null;
       return {
         url: String(o.sources[0].url),
         headers: o.headers && typeof o.headers === 'object' ? o.headers : {},
@@ -394,7 +441,8 @@ async function dubMap(title, season = 1, { names = [], only = null } = {}) {
   const want = only ? only.map(Number) : null;
   const none = () => new Map((want || []).map((e) => [e, false]));
   if (!show) return ctx.catalog ? none() : null;
-  const eps = await episodes(show.id);
+  const { eps, mismatch } = await showEpisodes(show);
+  if (mismatch) return null; // another show's list: unknown, never "dubbed"
   if (!eps) {
     const sum = await info(show.id);
     return sum && sum.hasDub === false ? none() : null;
@@ -429,6 +477,11 @@ function cachedDubMap(showId) {
   return out;
 }
 
+function streamReason() {
+  const p = streamProblem(5 * 60 * 1000);
+  return p ? `Anime Village's streaming server is down (the site answers "${p.error}")` : 'Anime Village stream did not load';
+}
+
 // The stream to download for one episode.
 //   -> { status: 'resolved', show, episode, stream, category }
 //    | { status: 'no_show' | 'no_episode' | 'no_dub' | 'no_sub' | 'unreachable', reason }
@@ -437,7 +490,8 @@ async function resolveEpisode({ title, season = 1, episode, mode = 'dub', names 
   const show = await findShow(title, season, names);
   if (!show && isDown()) return { status: 'unreachable', reason: 'Anime Village is not answering - skipped for 10 min' };
   if (!show) return { status: 'no_show', reason: `"${title}" season ${season} is not on Anime Village` };
-  const eps = await episodes(show.id);
+  const { eps, mismatch } = await showEpisodes(show);
+  if (mismatch) return { status: 'no_show', reason: `Anime Village lists another show's episodes ("${mismatch}") under "${show.names[0]}" - not used`, show };
   if (!eps) {
     const sum = mode === 'dub' ? await info(show.id) : null;
     if (sum && sum.hasDub === false) return { status: 'no_dub', reason: `Anime Village has no English dub of "${show.names[0]}"`, show };
@@ -447,15 +501,15 @@ async function resolveEpisode({ title, season = 1, episode, mode = 'dub', names 
   if (!ep) return { status: 'no_episode', reason: `Anime Village has no episode ${episode} of "${show.names[0]}" yet`, show };
   if (mode === 'sub') {
     const sub = await stream(show.id, ep.epId, 'sub');
-    if (!sub) return { status: 'unreachable', reason: 'Anime Village stream did not load', show };
+    if (!sub) return { status: 'unreachable', reason: streamReason(), show };
     return { status: 'resolved', show, episode: ep, stream: sub, category: 'sub' };
   }
   const r = await episodeDub(show, ep);
-  if (r.dubbed === null) return { status: 'unreachable', reason: 'Anime Village stream did not load', show };
+  if (r.dubbed === null) return { status: 'unreachable', reason: streamReason(), show };
   if (!r.dubbed) return { status: 'no_dub', reason: `Anime Village has no English dub of "${show.names[0]}" E${ep.number} yet`, show };
   // A cached "dubbed" answer carries no stream: fetch the dub one now.
   const dub = r.dub || (await stream(show.id, ep.epId, 'dub'));
-  if (!dub) return { status: 'unreachable', reason: 'Anime Village stream did not load', show };
+  if (!dub) return { status: 'unreachable', reason: streamReason(), show };
   return { status: 'resolved', show, episode: ep, stream: dub, category: 'dub' };
 }
 
@@ -473,6 +527,9 @@ module.exports = {
   baseName,
   stream,
   fileKey,
+  slugNamesShow,
+  showEpisodes,
+  streamProblem,
   episodeDub,
   dubMap,
   cachedDubMap,
@@ -481,6 +538,7 @@ module.exports = {
   markDown,
   _setGetForTests(fn, { noPause = true } = {}) {
     downUntil = 0;
+    streamDown = null;
     get = fn;
     if (noPause) pauseMs = () => Promise.resolve();
     cache.clear();

@@ -171,6 +171,17 @@ async function main() {
   dubstatus._setAnimevillageForTests(async () => null);
   check('Aniwave "no dub" + Anime Village unreachable -> unknown (queued, not parked)', (await job('Smoking Behind the Supermarket with You', 1, 5)) === null);
   check('Vidsrc is never asked for anime', vidsrcAsked === 0, 'asked ' + vidsrcAsked);
+  // HELL MODE S2: Anime Village once said "dubbed" (kept 7 days), the
+  // download found no dub anywhere -> that answer is dropped; the site
+  // asked again answers nothing -> unknown, so it is not queued again.
+  dubstatus._resetForTests();
+  dubstatus._setAnimevillageForTests(async (title, season, eps) => new Map(eps.map((e) => [e, true])));
+  check('HM: Anime Village says dubbed (saved)', (await job('Smoking Behind the Supermarket with You', 1, 7)) === true);
+  dubstatus._setAnimevillageForTests(async () => null);
+  check('HM: the saved "dubbed" is still used while kept', (await job('Smoking Behind the Supermarket with You', 1, 7)) === true);
+  check('HM: a no-dub failure drops it', dubstatus.forgetAnimevillageDub('Smoking Behind the Supermarket with You', 7) === 1);
+  check('HM: ...and the episode is unknown now (not queued as dubbed)', (await job('Smoking Behind the Supermarket with You', 1, 7)) === null);
+  check('HM: other episodes keep their answers', dubstatus.forgetAnimevillageDub('Smoking Behind the Supermarket with You', 7) === 0);
 
   console.log('\n[5] The watcher queues an episode only Aniwave has dubbed');
   const engineconfig = M('engineconfig');

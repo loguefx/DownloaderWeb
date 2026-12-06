@@ -204,6 +204,27 @@ function animevillageDubMap(title, season, episodes, { force = false } = {}) {
   return p;
 }
 
+// A download found no dub anywhere although Anime Village's saved answer
+// said "dubbed" (HELL MODE S2: "dubbed" kept 7 days, Aniwave 0 of 13, the
+// site's streams not loading): that answer queued the episodes again every
+// day, each failing. Drop it - the next lookup asks the site again, and an
+// unanswered lookup is "unknown", which does not queue. -> entries dropped
+function forgetAnimevillageDub(title, episode) {
+  const c = load();
+  const t = String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (!t || episode == null) return 0;
+  let n = 0;
+  for (const k of Object.keys(c)) {
+    const parts = k.split('|');
+    if (parts[0] === 'av' && parts[1] === t && parts[3] === String(Number(episode)) && c[k] && c[k].dubbed === true) {
+      delete c[k];
+      n += 1;
+    }
+  }
+  if (n) saveSoon();
+  return n;
+}
+
 // ---- Aniwave: the per-episode dub flags of its catalog -------------------
 // Vidsrc often streams only the Japanese track of a dual release, while
 // Aniwave serves the English dub as its own stream (and flags data-dub per
@@ -277,6 +298,7 @@ module.exports = {
   aniwaveDubMap,
   animevillageDubMap,
   peekAnimevillage,
+  forgetAnimevillageDub,
   _setAniwaveForTests(fn) {
     aniwaveSeason = fn;
   },

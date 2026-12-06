@@ -105,7 +105,11 @@ async function main() {
   }
   console.log(`  show: "${show.names[0]}" (id ${show.id}) (${secs(s)})`);
   s = t0();
-  const eps = await av.episodes(show.id);
+  const { eps, mismatch } = await av.showEpisodes(show);
+  if (mismatch) {
+    console.log(`  episode list is ANOTHER show's ("${mismatch}") - the site's mix-up; the engine does not use it.`);
+    return;
+  }
   if (!eps) {
     const sum = await av.info(show.id).catch(() => null);
     console.log(`  episode list did NOT load (${secs(s)})${sum ? ` - summary: ${sum.totalEpisodes || '?'} episode(s), dub ${sum.hasDub ? 'yes' : 'no'}` : ''}.`);
@@ -127,7 +131,10 @@ async function main() {
     const d = av.fileKey(dub.url) !== av.fileKey(sub.url);
     console.log(`  => ${d ? 'DUBBED: the DUB stream is a different file from the SUB one.' : 'NOT dubbed: the "DUB" stream is the same file as the SUB one.'}`);
   } else if (!dub) {
-    console.log('  => no DUB stream right now: either no dub yet, or the site\'s streaming is down.');
+    const sp = av.streamProblem(10 * 60 * 1000);
+    console.log(sp
+      ? `  => the site's streaming server is DOWN (it answers "${sp.error}") - nothing can download from Anime Village until it is back.`
+      : '  => no DUB stream right now: either no dub yet, or the site\'s streaming is down.');
   }
   process.exit(0);
 }

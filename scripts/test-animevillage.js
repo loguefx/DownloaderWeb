@@ -223,6 +223,39 @@ async function main() {
     check('"Anime not found" (a real answer) does not mark it down', av.isDown() === false);
   }
 
+  console.log('\n[MX] An episode list that belongs to another show is never used');
+  {
+    check('MX: Link Click S3 listing "jack-of-all-trades" episodes is rejected', !av.slugNamesShow('jack-of-all-trades-party-of-none-h9sl8-8315', ['Link Click Season 3 Part 1', 'Shiguang Dailiren III Part 1']));
+    check('MX: Blue Box S2 listing "grand-blue-dreaming" (one shared word) is rejected', !av.slugNamesShow('grand-blue-dreaming-season-2-swu88-7954', ['Ao no Hako Season 2', 'blue box season 2 8853']));
+    check('MX: the right list (romaji slug, split words) is kept', av.slugNamesShow('hell-mode-yarikomi-zuki-no-gamer-wa-haisettei-no-isekai-de-musou-suru-2nd-season-8873', ['HELL MODE Season 2', 'Hell Mode: Yarikomi Suki no Gamer wa Hai Settei no Isekai de Musou Suru 2nd Season']));
+    check('MX: Magic Repo Man (romaji-only slug) is kept', av.slugNamesShow('kashita-maryoku-wa-revo-barai-de-kyousei-choushuu-b628e-9067', ['Magic Repo Man', 'Kashita Maryoku wa Revo-barai de Kyousei Choushuu']));
+    const MX = 'blue-box-season-2-8853';
+    av._setGetForTests(async (p) => {
+      const u = new URL('https://x' + p);
+      if (u.pathname === '/api/search') return page([media(MX, 'Ao no Hako Season 2', 'Ao no Hako Season 2')], true);
+      if (u.pathname === '/api/episodes/' + MX) return eps('grand-blue-dreaming-season-2-swu88-7954', 12);
+      if (u.pathname.startsWith('/api/stream/')) return stream('gbd', 'dub1', []);
+      return null;
+    });
+    const r = await av.resolveEpisode({ title: 'Ao no Hako', season: 2, episode: 1, mode: 'dub' });
+    check('MX: resolveEpisode refuses it (no download of the other show)', r.status === 'no_show' && /another show/.test(r.reason), JSON.stringify(r));
+    check('MX: its dub answers are unknown, never "dubbed"', (await av.dubMap('Ao no Hako', 2)) === null);
+  }
+
+  console.log('\n[SD] "Streaming server down" is said as such');
+  {
+    av._setGetForTests(async (p) => {
+      const u = new URL('https://x' + p);
+      if (u.pathname === '/api/search') return page([media(LC3, 'Shiguang Dailiren III', 'Shiguang Dailiren III', 'ONA')], true);
+      if (u.pathname === '/api/episodes/' + LC3) return eps(LC3, 12);
+      if (u.pathname.startsWith('/api/stream/')) return { error: 'Streaming server down', message: 'The streaming server is temporarily unavailable.' };
+      return null;
+    });
+    const r = await av.resolveEpisode({ title: 'Shiguang Dailiren', season: 3, episode: 2, mode: 'dub' });
+    check('SD: the failure reason names the site\'s "Streaming server down"', r.status === 'unreachable' && /streaming server is down \(the site answers "Streaming server down"\)/.test(r.reason), JSON.stringify(r));
+    check('SD: streamProblem() reports it (health row)', av.streamProblem() && av.streamProblem().error === 'Streaming server down');
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

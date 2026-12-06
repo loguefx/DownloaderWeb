@@ -1846,7 +1846,10 @@ async function animeSourcesHealth() {
       out.push({ id: 'animevillage', name: 'Anime Village (anime)', status: 'down', detail: 'not answering - skipped for a few minutes', ms: 0, showDetail: true });
     } else {
       const show = await Promise.race([av.findShow('Solo Leveling', 1), new Promise((r) => setTimeout(() => r(undefined), 45000))]);
-      out.push(show
+      const sp = av.streamProblem();
+      out.push(show && sp
+        ? { id: 'animevillage', name: 'Anime Village (anime)', status: 'down', detail: `search answers, but its streaming server is down ("${sp.error}", seen ${Math.max(1, Math.round((Date.now() - sp.at) / 60000))} min ago) - nothing downloads from it until it is back`, ms: Date.now() - t1, showDetail: true }
+        : show
         ? { id: 'animevillage', name: 'Anime Village (anime)', status: 'ok', detail: 'answering', ms: Date.now() - t1, showDetail: false }
         : { id: 'animevillage', name: 'Anime Village (anime)', status: 'down', detail: show === undefined ? 'no answer in 45 s' : 'search gave no answer', ms: Date.now() - t1, showDetail: true });
     }
