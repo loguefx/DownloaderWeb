@@ -19,6 +19,13 @@
  *
  * Logs: %APPDATA%\webvideodownloader\engine.log and engine-exits.log
  * (~/.config/webvideodownloader on Linux).
+ *
+ * Linux: on a machine with no desktop (a server, a systemd service) there is
+ * no DISPLAY, but Electron still needs an X server for its hidden browser
+ * windows. The supervisor then runs its own virtual one (Xvfb) and points the
+ * engine at it. WVD_XVFB=1 forces that, WVD_XVFB=0 turns it off. When
+ * Chromium's sandbox cannot run there (see src/main/sandboxcheck.js) the
+ * engine is started with --no-sandbox, which only works on the command line.
  */
 
 const fs = require('fs');
@@ -59,9 +66,25 @@ const say = (m) => {
   try { process.stdout.write(`${stamp()} [supervisor] ${m}\n`); } catch (e) { /* no console */ }
 };
 
+// How Linux ends a process, in plain words (a crash there is a signal, not an
+// exit code).
+const POSIX_SIGNALS = {
+  SIGKILL: 'killed (SIGKILL) - most often the kernel\'s out-of-memory killer (check: journalctl -k | grep -i oom), or kill -9 / systemctl kill',
+  SIGTERM: 'stopped by SIGTERM (systemctl stop, a shutdown or reboot, or kill) - not a crash',
+  SIGINT: 'stopped by Ctrl+C - not a crash',
+  SIGHUP: 'stopped because the terminal it ran in closed (SIGHUP) - not a crash',
+  SIGSEGV: 'CRASHED (segmentation fault in Electron/Chromium)',
+  SIGABRT: 'CRASHED (Electron/Chromium aborted itself - often out of memory)',
+  SIGBUS: 'CRASHED (bus error - often /dev/shm full)',
+  SIGTRAP: 'CRASHED (Chromium failed an internal check)',
+  SIGILL: 'CRASHED (illegal instruction)'
+};
+
 // Exit codes in plain words (Windows reports crashes as NTSTATUS codes).
-function explain(code, signal) {
+function explain(code, signal, platform = process.platform) {
+  if (signal && platform !== 'win32' && POSIX_SIGNALS[signal]) return `${POSIX_SIGNALS[signal]} [signal ${signal}]`;
   if (signal) return `stopped by signal ${signal} (killed from outside - Task Manager, a shutdown, or another program)`;
+  if (platform !== 'win32' && code === 1) return 'exited with an error - usually "API failed to start" (port in use: another engine copy is running), no X display, or a startup failure; see the last lines [exit code 1]';
   const u = code == null ? null : code >>> 0;
   const known = {
     0: 'exited normally (it was asked to quit)',
@@ -97,6 +120,83 @@ function findElectron() {
   } catch (e) {
     return null;
   }
+}
+
+// ---- Linux: a virtual X display when there is no real one ----
+let xvfb = null;
+let xvfbDisplay = null;
+function needVirtualDisplay() {
+  if (process.platform !== 'linux') return false;
+  if (process.env.WVD_XVFB === '0') return false;
+  if (process.env.WVD_XVFB === '1') return true;
+  return !process.env.DISPLAY;
+}
+// Starts Xvfb on a free display number (it reports the number on fd 3) and
+// resolves ':N', or null when it cannot start. One Xvfb serves every engine
+// restart; if it dies the engine loses its display and exits, and the next
+// start brings up a new one.
+function startXvfb() {
+  return new Promise((resolve) => {
+    let p;
+    let settled = false;
+    let errOut = '';
+    const done = (d) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (!d) { try { p && p.kill(); } catch (e) { /* gone */ } }
+      resolve(d);
+    };
+    const timer = setTimeout(() => {
+      say('Xvfb did not report a display within 15 s: ' + (errOut.trim().split('\n').pop() || 'no output'));
+      done(null);
+    }, 15000);
+    try {
+      p = spawn('Xvfb', ['-displayfd', '3', '-screen', '0', '1920x1080x24', '-nolisten', 'tcp', '-noreset'], {
+        stdio: ['ignore', 'ignore', 'pipe', 'pipe']
+      });
+    } catch (e) {
+      say('could not start Xvfb: ' + e.message);
+      done(null);
+      return;
+    }
+    let out = '';
+    p.stdio[3].on('data', (d) => {
+      out += d.toString('utf8');
+      const m = /^(\d+)\s*$/m.exec(out);
+      if (m && out.includes('\n')) {
+        xvfb = p;
+        done(':' + m[1]);
+      }
+    });
+    p.stderr.on('data', (d) => { errOut = (errOut + d.toString('utf8')).slice(-4000); });
+    p.on('error', (e) => {
+      say(e.code === 'ENOENT'
+        ? 'there is no X display and Xvfb is not installed - install it (Debian/Ubuntu: sudo apt install xvfb; Arch: sudo pacman -S xorg-server-xvfb; Fedora: sudo dnf install xorg-x11-server-Xvfb).'
+        : 'could not start Xvfb: ' + e.message);
+      done(null);
+    });
+    p.on('close', (code, sig) => { // 'close': after its stderr is read
+      if (xvfb === p) {
+        xvfb = null;
+        xvfbDisplay = null;
+        if (!stopping) say(`Xvfb exited (${sig || 'code ' + code}) - a new one starts with the next engine start.`);
+      } else if (!settled) {
+        // Died before it reported a display: say why, in Xvfb's own words
+        // (e.g. "Failed to find a socket to listen on" when /tmp/.X11-unix
+        // is not writable).
+        const lines = errOut.split('\n').map((l) => l.replace(/\(EE\)\s*/g, '').trim()).filter(Boolean);
+        const fatal = lines.filter((l) => !/^_XSERVTrans|X11-unix|^Fatal server error|^Please consult|^for help|^\(II\)|^\(==\)/i.test(l));
+        say(`Xvfb could not start (${sig || 'code ' + code}): ${(fatal.length ? fatal : lines).slice(-2).join(' / ') || 'no output'}`);
+        const warn = lines.find((l) => /\.X11-unix/.test(l));
+        if (warn) say('  ' + warn + ' (sudo chmod 1777 /tmp/.X11-unix)');
+      }
+      done(null);
+    });
+  });
+}
+function stopXvfb() {
+  if (xvfb) { try { xvfb.kill(); } catch (e) { /* gone */ } }
 }
 
 let child = null;
@@ -153,9 +253,27 @@ async function start() {
   }
   const env = Object.assign({}, process.env);
   delete env.ELECTRON_RUN_AS_NODE;
+  const args = cmd ? cmd.slice(1) : [APP_DIR, '--engine'];
+  if (!cmd && process.platform === 'linux') {
+    if (needVirtualDisplay()) {
+      if (!xvfbDisplay) {
+        xvfbDisplay = await startXvfb();
+        if (xvfbDisplay) say(`no X display - started a virtual one (Xvfb) on ${xvfbDisplay}.`);
+      }
+      if (!xvfbDisplay) {
+        say('the engine needs an X display (real or Xvfb) and none is available. Trying again in 5 min.');
+        setTimeout(start, 5 * 60 * 1000);
+        return;
+      }
+      env.DISPLAY = xvfbDisplay;
+    }
+    // eslint-disable-next-line global-require
+    const blocker = require(path.join(APP_DIR, 'src', 'main', 'sandboxcheck.js')).linuxSandboxBlocker(electronPath);
+    if (blocker) args.push('--no-sandbox');
+  }
   const t0 = Date.now();
   tail.length = 0;
-  child = spawn(electronPath, cmd ? cmd.slice(1) : [APP_DIR, '--engine'], { cwd: APP_DIR, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  child = spawn(electronPath, args, { cwd: APP_DIR, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   say(`engine started (pid ${child.pid}).`);
   let buf = '';
   const onData = (d) => {
@@ -197,6 +315,7 @@ async function start() {
 
 function stop() {
   stopping = true;
+  if (!child) stopXvfb();
   if (!child) process.exit(0);
   say('stopping the engine...');
   try { child.kill(); } catch (e) { process.exit(0); }
@@ -229,6 +348,7 @@ if (require.main === module) {
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   process.on('SIGBREAK', stop);
+  process.on('exit', stopXvfb);
   say(`supervisor up - app ${APP_DIR}, logs ${LOG_DIR}`);
   start();
 }

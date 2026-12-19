@@ -304,7 +304,11 @@ function folderReasons(lib, sizeBytes) {
             ? 'a Jellyfin path with no path mapping to this PC (add one in the plugin\'s Settings > Path mappings)'
             : (process.platform === 'win32' && /^[A-Za-z]:/.test(enginePath) && isElevated()
               ? `drive ${enginePath.slice(0, 2).toUpperCase()} is not visible to the engine: it runs as administrator, and Windows hides mapped network drives from administrator programs (re-run scripts\\service\\install-task.ps1 from this update - it runs the engine as you, not as administrator)`
-              : 'not found / not mounted on the engine PC'))
+              : (process.platform !== 'win32' && enginePath === loc && /^(?:[A-Za-z]:[\\/]|\\\\)/.test(loc)
+                ? 'a Windows-style Jellyfin path with no path mapping to this Linux machine (add one in the plugin\'s Settings > Path mappings, e.g. A:\\Anime -> /mnt/a/Anime)'
+                : process.platform !== 'win32'
+                  ? 'not found / not mounted on the engine machine (is the share mounted - see /etc/fstab - and readable by the user the engine runs as?)'
+                  : 'not found / not mounted on the engine PC')))
           : `not usable (${r.reason})`;
     } else if (r.freeUnknown) {
       why = 'usable (free space not reported)';

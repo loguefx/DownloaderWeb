@@ -30,6 +30,9 @@ async function main() {
     const { explain } = require('./engine-supervisor.js');
     check('supervisor: exit -1 (Stop-Process / End task) is a kill, not a crash', /killed from outside/.test(explain(4294967295)) && !/CRASHED/.test(explain(4294967295)));
     check('supervisor: a real access violation is still a crash', /CRASHED/.test(explain(0xC0000005)));
+    check('supervisor (Linux): SIGKILL names the out-of-memory killer, not a crash', /out-of-memory/.test(explain(null, 'SIGKILL', 'linux')) && !/CRASHED/.test(explain(null, 'SIGKILL', 'linux')));
+    check('supervisor (Linux): SIGSEGV is a crash', /CRASHED/.test(explain(null, 'SIGSEGV', 'linux')));
+    check('supervisor (Linux): SIGTERM is a stop, not a crash', /not a crash/.test(explain(null, 'SIGTERM', 'linux')));
   }
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

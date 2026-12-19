@@ -9,7 +9,9 @@ this engine over the HTTP API below.
 The full design lives in
 [`Jellyfin_Integration/Build plan.md`](../Jellyfin_Integration/Build%20plan.md).
 This doc covers running the engine on Windows, wiring up the VPN and the NAS,
-and driving it with `curl`.
+and driving it with `curl`. **Running the engine on Linux instead?** See
+[engine-linux.md](engine-linux.md) for what differs (paths, NAS mounts, Xvfb,
+systemd); everything else on this page applies unchanged.
 
 > **Status:** engine safety (VPN gating + library safety), the HTTP API,
 > staging + drive picking, and the duplicate check are implemented. The
@@ -51,7 +53,7 @@ Jellyfin server (Linux)                Windows PC (behind Mullvad)
   When the letters match, the path strings are identical and you need **zero
   `pathMappings`**. They must be writable and present at the moment a file is
   placed.
-- [Node.js](https://nodejs.org/) 18+ (developed on Node 22).
+- [Node.js](https://nodejs.org/) 22.12+ (Electron 44 needs it; developed on Node 22).
 - `npm install` run **on that Windows machine** so the Windows
   `ffmpeg-static` / `ffprobe-static` binaries are pulled.
 

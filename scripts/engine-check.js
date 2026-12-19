@@ -110,7 +110,7 @@ async function main() {
   }
   console.log('  If the address in the plugin\'s Settings FAILS here while 127.0.0.1 works, the engine is up but blocked');
   console.log('  for other machines: turn on Mullvad > Settings > VPN settings > "Local network sharing" and allow the');
-  console.log('  engine through Windows Firewall. If the address in the plugin is not in this list, this PC\'s address changed.');
+  console.log(`  engine through ${process.platform === 'win32' ? 'Windows Firewall' : 'the firewall (ufw / firewalld - see docs/engine-linux.md)'}. If the address in the plugin is not in this list, this PC's address changed.`);
 
   console.log('\n[4] Engine state');
   if (health) {
@@ -201,7 +201,14 @@ async function main() {
 
   console.log('\n[7] The last 24 h of the engine log');
   const fs = require('fs');
-  const logDir = path.join(process.env.APPDATA || path.join(os.homedir(), '.config'), 'webvideodownloader');
+  // Same folder the engine and supervisor use (%APPDATA% on Windows,
+  // $XDG_CONFIG_HOME or ~/.config on Linux).
+  let logDir;
+  try {
+    logDir = require(path.join(SRC, 'engineconfig.js')).defaultDataDir();
+  } catch (e) {
+    logDir = path.join(process.env.APPDATA || path.join(os.homedir(), '.config'), 'webvideodownloader');
+  }
   const logFile = path.join(logDir, 'engine.log');
   const exitsFile = path.join(logDir, 'engine-exits.log');
   let lines = [];
@@ -218,7 +225,7 @@ async function main() {
       return Number.isFinite(t) && t >= since;
     });
   } catch (e) {
-    console.log(`  no ${logFile} (the engine is not running under the supervisor - install-task.ps1)`);
+    console.log(`  no ${logFile} (the engine is not running under the supervisor - ${process.platform === 'win32' ? 'install-task.ps1' : 'sudo scripts/service/install-systemd.sh'})`);
     problems.push('The engine is not running under the supervisor: it will not restart by itself.');
   }
   if (lines.length) {

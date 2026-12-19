@@ -41,7 +41,7 @@ episodes and multiple series.
 
 ## Requirements
 
-- [Node.js](https://nodejs.org/) 18+ (developed on Node 22).
+- [Node.js](https://nodejs.org/) 22.12+ (Electron 44 needs it; developed on Node 22).
 - `ffmpeg` / `ffprobe` are bundled via the `ffmpeg-static` / `ffprobe-static`
   npm packages — no separate install needed. **These binaries are downloaded for
   the OS you run `npm install` on**, so install on the platform you'll run on
@@ -82,6 +82,9 @@ git branch --show-current      # must print: linux
 
 Keep the two separate: Linux fixes go on `linux`, so `main` stays untouched for
 Windows.
+
+The headless **Jellyfin engine** lives on the `jellyfin` branch, which runs on
+both Windows and Linux - see [docs/engine-linux.md](docs/engine-linux.md).
 
 ### CachyOS / Arch quick start
 
