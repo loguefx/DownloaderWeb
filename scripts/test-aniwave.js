@@ -215,6 +215,21 @@ async function main() {
     check('the search also tries "Devil\'s Crest" and the first word', q.includes("Devil's Crest") && q.includes('Devils') && q.includes('Devil'), JSON.stringify(q));
   }
 
+  console.log('\n[DA] A dead address is not "no entry for this show"');
+  {
+    const awD = require('../src/main/sites/aniwave_api');
+    const lines = [];
+    awD._setGetForTests(async () => null);
+    awD._setLastResponseForTests({ at: Date.now(), status: 404 });
+    const url = await awProfile.findTitle({ title: 'Overgeared', season: 1, episode: 1, anime: true, mode: 'dub' }, {}, (m) => lines.push(m));
+    check('DA: the log names the address and the HTTP error', url === null && lines.some((l) => /is not working \(HTTP 404\)/.test(l)) && !lines.some((l) => /No Aniwave entry/.test(l)), JSON.stringify(lines));
+    lines.length = 0;
+    awD._setGetForTests(async () => '<html></html>');
+    awD._setLastResponseForTests({ at: Date.now(), status: 200 });
+    await awProfile.findTitle({ title: 'Overgeared', season: 1, episode: 1, anime: true, mode: 'dub' }, {}, (m) => lines.push(m));
+    check('DA: a working site without the show still says "No Aniwave entry"', lines.some((l) => /No Aniwave entry/.test(l)), JSON.stringify(lines));
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

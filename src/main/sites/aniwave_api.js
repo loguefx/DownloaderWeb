@@ -290,7 +290,19 @@ function episodeUrl(show, episode) {
   return `${base()}/watch/${show.slug}/ep-${Number(episode)}`;
 }
 
+// Why Aniwave could not be asked just now ('' when its last answer was a
+// normal page): a dead address is not "this show is not listed".
+function unreachableReason() {
+  const lr = lastResponse;
+  if (!lr || lr.status === 200) return '';
+  return `${base()} is not working (${lr.error ? 'network error ' + lr.error : 'HTTP ' + lr.status + (lr.cloudflare ? ', a Cloudflare check' : '')})`;
+}
+
 module.exports = {
+  unreachableReason,
+  _setLastResponseForTests(v) {
+    lastResponse = v;
+  },
   get BASE() { return base(); },
   base,
   lastResponse: () => lastResponse,

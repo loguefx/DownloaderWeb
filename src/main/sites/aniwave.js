@@ -88,6 +88,11 @@ module.exports = {
       onLog(`Aniwave: TMDB S${tmdbSeason}E${tmdbEpisode} is "${src.entry ? src.entry.title : ref.title + (season > 1 ? ' Season ' + season : '')}" E${episode}.`);
     }
     if (!info) {
+      const why = catalog.unreachableReason();
+      if (why) {
+        onLog(`Aniwave: ${why} - could not check "${ref.title}". If it moved: node scripts/set-site-address.js aniwave https://NEW-ADDRESS`);
+        return null;
+      }
       onLog(`No Aniwave entry for "${ref.title}" ${src.entry ? '"' + src.entry.title + '"' : 'season ' + season}.`);
       return null;
     }

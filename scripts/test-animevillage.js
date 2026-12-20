@@ -252,8 +252,31 @@ async function main() {
       return null;
     });
     const r = await av.resolveEpisode({ title: 'Shiguang Dailiren', season: 3, episode: 2, mode: 'dub' });
-    check('SD: the failure reason names the site\'s "Streaming server down"', r.status === 'unreachable' && /streaming server is down \(the site answers "Streaming server down"\)/.test(r.reason), JSON.stringify(r));
+    check('SD: the failure reason names the site\'s "Streaming server down"', r.status === 'unreachable' && /no working stream for this episode .*"Streaming server down"/.test(r.reason), JSON.stringify(r));
     check('SD: streamProblem() reports it (health row)', av.streamProblem() && av.streamProblem().error === 'Streaming server down');
+  }
+
+  console.log('\n[ST] One silent stream server does not block the whole site');
+  {
+    av._setGetForTests(async (p) => {
+      const u = new URL('https://x' + p);
+      if (u.pathname === '/api/search') return page([media(LC3, 'Shiguang Dailiren III', 'Shiguang Dailiren III', 'ONA')], true);
+      if (u.pathname === '/api/episodes/' + LC3) return eps(LC3, 12);
+      return null; // streams: no JSON
+    });
+    const r = await av.resolveEpisode({ title: 'Shiguang Dailiren', season: 3, episode: 2, mode: 'dub' });
+    check('ST: the episode is "unreachable", with the stream server named', r.status === 'unreachable' && /no working stream for this episode/.test(r.reason), JSON.stringify(r));
+    check('ST: the site stays in use for other shows', av.isDown() === false);
+    let silent = false;
+    av._setGetForTests(async (p) => {
+      const u = new URL('https://x' + p);
+      if (u.pathname.startsWith('/api/stream/')) silent = true;
+      if (silent) return null; // the whole site goes quiet
+      if (u.pathname === '/api/search') return page([media(LC3, 'Shiguang Dailiren III', 'Shiguang Dailiren III', 'ONA')], true);
+      return eps(LC3, 12);
+    });
+    await av.resolveEpisode({ title: 'Shiguang Dailiren', season: 3, episode: 2, mode: 'dub' });
+    check('ST: when the search is silent too, the site is marked down', av.isDown() === true);
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

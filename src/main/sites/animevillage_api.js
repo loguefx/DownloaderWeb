@@ -155,7 +155,17 @@ async function getJson(pathAndQuery, { tries = 3, ok = (o) => o && !o.error } = 
     if (ok(o)) return o;
     if (i < tries - 1) await pauseMs(1500 * (i + 1));
   }
-  if (!answered) markDown();
+  if (!answered) {
+    // A stream request that gives nothing is usually that one episode's
+    // server, not the site: one such failure used to block every other show
+    // for 10 min while their streams worked. Down only if the search, asked
+    // once, gives nothing either.
+    if (/^\/api\/stream\//.test(pathAndQuery) && (await get('/api/search?search=one&page=1&perPage=1')) != null) {
+      streamDown = { at: Date.now(), error: 'no usable answer' };
+      return null;
+    }
+    markDown();
+  }
   return null;
 }
 
@@ -479,7 +489,7 @@ function cachedDubMap(showId) {
 
 function streamReason() {
   const p = streamProblem(5 * 60 * 1000);
-  return p ? `Anime Village's streaming server is down (the site answers "${p.error}")` : 'Anime Village stream did not load';
+  return p ? `Anime Village has no working stream for this episode right now (its streaming server: "${p.error}")` : 'Anime Village stream did not load';
 }
 
 // The stream to download for one episode.
