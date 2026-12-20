@@ -6,6 +6,8 @@
 //   3. settings PUT rejects values that would stop the API from starting;
 //   4. a jobId resent while the first copy is still running is not run twice,
 //      and two jobs finishing together both stay recorded.
+//   7. a library the engine cannot see holds the job (it would re-download
+//      what is already there), and an unmapped path never becomes a folder.
 
 const fs = require('fs');
 const os = require('os');
@@ -142,6 +144,39 @@ async function main() {
   check('the 4-day-old cache is removed', n === 1 && !fs.existsSync(old), 'removed=' + n);
   check('a cache in use (fresh) is kept', fs.existsSync(fresh));
   check('a folder that is not ours is kept', fs.existsSync(other));
+
+  console.log('\n[7] A library the engine cannot see holds the job');
+  const placer = M('placer');
+  const manager = M('queue');
+  const unavailable = (locations) => manager._libraryUnavailable({ library: { name: 'Anime', locations } });
+  const seen = path.join(DATA_DIR, 'lib-seen');
+  const gone = path.join(DATA_DIR, 'lib-gone');
+  fs.mkdirSync(seen);
+  placer.ensureMarkers([seen]);
+  check('a job with no library is not held', unavailable([]) === '');
+  check('a visible folder is not held', unavailable([seen]) === '');
+  check('one visible folder out of two is enough', unavailable([gone, seen]) === '');
+  check('no visible folder holds the job and names the folder', unavailable([gone]).includes('lib-gone'), unavailable([gone]));
+  check('"A:\\Anime" is foreign on Linux, not on Windows',
+    placer.isForeignPath('A:\\Anime', 'linux') && placer.isForeignPath('\\\\nas\\tv', 'linux') && !placer.isForeignPath('A:\\Anime', 'win32'));
+  check('a Linux path is never foreign', !placer.isForeignPath('/mnt/nas/anime', 'linux'));
+  if (process.platform !== 'win32') {
+    const cwd = process.cwd();
+    const work = path.join(DATA_DIR, 'work');
+    fs.mkdirSync(work);
+    process.chdir(work);
+    const marks = placer.ensureMarkers(['A:\\Anime', gone]);
+    check('unmapped and unmounted folders get no marker', marks.every((m) => !m.ok), JSON.stringify(marks));
+    check('and no local folder is created', fs.readdirSync(work).length === 0 && !fs.existsSync(gone));
+    check('an unmapped path is never ready', !placer.folderReady('A:\\Anime').ready);
+    process.chdir(cwd);
+  }
+
+  console.log('\n[8] An ffmpeg crash is named, not "code null"');
+  const { describeFfmpegExit } = M('downloader');
+  check('SIGSEGV says ffmpeg crashed', /ffmpeg crashed \(SIGSEGV\)/.test(describeFfmpegExit(null, '', 'SIGSEGV')));
+  check('SIGKILL points at memory', /out of memory/.test(describeFfmpegExit(null, '', 'SIGKILL')));
+  check('a normal exit code reads as before', describeFfmpegExit(1, 'boom') === 'ffmpeg exited with code 1: boom');
 
   fs.rmSync(DATA_DIR, { recursive: true, force: true });
   console.log(`\n${passed} passed, ${failed} failed`);

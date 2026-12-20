@@ -113,6 +113,10 @@ async function main() {
   console.log(`  engine through ${process.platform === 'win32' ? 'Windows Firewall' : 'the firewall (ufw / firewalld - see docs/engine-linux.md)'}. If the address in the plugin is not in this list, this PC's address changed.`);
 
   console.log('\n[4] Engine state');
+  if (process.platform === 'linux' && require('child_process').spawnSync('which', ['ffmpeg']).status !== 0) {
+    console.log('  ffmpeg: NOT INSTALLED - the bundled one crashes on some systems (Ubuntu 24.04), so downloads cannot finish.');
+    console.log('          Debian/Ubuntu: sudo apt install ffmpeg   then restart the engine');
+  }
   if (health) {
     console.log(`  build ${health.build || '?'}`);
     const v = health.vpn || {};

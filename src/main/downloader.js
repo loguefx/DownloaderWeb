@@ -1313,10 +1313,11 @@ function spawnFfmpegCopy(inputPath, partPath, { signal, onProgress } = {}) {
       st.stopWatch();
       reject(describeBinaryError(err, ffmpegPath()));
     });
-    proc.on('close', (code) => {
+    proc.on('close', (code, sig) => {
       st.stopWatch();
       if (aborted) return reject(new AbortError());
       if (code === 0) return resolve(partPath);
+      if (sig) return reject(new Error(describeFfmpegExit(code, stderrTail, sig)));
       reject(new Error((stderrTail || `ffmpeg exited ${code}`).trim().slice(-500)));
     });
   });
@@ -1444,7 +1445,7 @@ function spawnFfmpegHls(inputUrl, headers, ua, detection, partPath, { signal, on
       st.stopWatch();
       reject(describeBinaryError(err, ffmpegPath()));
     });
-    proc.on('close', (code) => {
+    proc.on('close', (code, sig) => {
       st.stopWatch();
       if (aborted) return reject(new AbortError());
       if (code === 0) {
@@ -1467,14 +1468,22 @@ function spawnFfmpegHls(inputUrl, headers, ua, detection, partPath, { signal, on
         }
         return resolve({ bytes: safeSize(partPath) });
       }
-      reject(new Error(describeFfmpegExit(code, stderrTail)));
+      reject(new Error(describeFfmpegExit(code, stderrTail, sig)));
     });
   });
 }
 
 // Turns cryptic spawn errors for the bundled binaries into an actionable
 // message (these are commonly mistaken for "video is protected/DRM" errors).
-function describeFfmpegExit(code, stderrTail) {
+function describeFfmpegExit(code, stderrTail, sig) {
+  // Killed by a signal (code is null): ffmpeg itself crashed, so another
+  // server or a fresh stream will not help.
+  if (sig === 'SIGSEGV' || sig === 'SIGILL' || sig === 'SIGBUS') {
+    return `ffmpeg crashed (${sig}): ${ffmpegPath()}` + (findOnPath('ffmpeg')
+      ? ''
+      : ' - the bundled ffmpeg does not work on this system. Install the system one (Debian/Ubuntu: sudo apt install ffmpeg) and restart the engine');
+  }
+  if (sig) return `ffmpeg was killed (${sig})` + (sig === 'SIGKILL' ? ' - usually the system ran out of memory' : '');
   const tail = (stderrTail || '').split('\n').slice(-4).join(' ').trim();
   // Windows maps ETIMEDOUT to errno 138; unsigned that is 4294967158.
   if (
@@ -1540,6 +1549,7 @@ module.exports = {
   downloadHls,
   AbortError,
   ffmpegPath,
+  describeFfmpegExit,
   ffprobePath,
   // Exported for the stall-watchdog tests (and engine diagnostics).
   watchForStall,

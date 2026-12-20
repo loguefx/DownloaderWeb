@@ -283,6 +283,19 @@ class DownloadManager extends EventEmitter {
 
   // ---- internals ----
 
+  // Why none of the job's library folders can be used right now ('' = at least
+  // one can, or the job has no library). With no folder visible the "already
+  // in the library" check finds nothing, so every episode would be downloaded
+  // again - and could not be placed afterwards.
+  _libraryUnavailable(item) {
+    const lib = item && item.library;
+    const locs = lib && Array.isArray(lib.locations) ? lib.locations : [];
+    if (!locs.length) return '';
+    const mappings = (require('./engineconfig').get() || {}).pathMappings || [];
+    if (locs.some((l) => placer.folderReady(placer.toEnginePath(l, mappings)).ready)) return '';
+    return placer.folderReasons(lib, 0).join('; ') || 'no folder is reachable';
+  }
+
   // The episode's file on one of the TARGET library's drives, or ''. Only
   // the job's own library (the one it will be placed in), with the drive
   // paths translated to the engine PC's, the same way placement does.
@@ -853,6 +866,17 @@ class DownloadManager extends EventEmitter {
         }
         item.status = 'queued';
         item.error = `staging drive almost full (${freeGb.toFixed(1)} GB free) - held`;
+        item._notBefore = Date.now() + 10 * 60000;
+        this._emit();
+        setTimeout(() => { try { this._kick(); } catch (e) { /* ignore */ } }, 10 * 60000 + 500).unref?.();
+        return { fatal: false };
+      }
+
+      const unavailable = this._libraryUnavailable(item);
+      if (unavailable) {
+        this._log(`Holding "${item.label}": the engine cannot see the library, so it cannot tell what is already there - ${unavailable}`);
+        item.status = 'queued';
+        item.error = `library not reachable - held: ${unavailable}`;
         item._notBefore = Date.now() + 10 * 60000;
         this._emit();
         setTimeout(() => { try { this._kick(); } catch (e) { /* ignore */ } }, 10 * 60000 + 500).unref?.();

@@ -83,6 +83,12 @@ if ! command -v Xvfb >/dev/null 2>&1; then
   echo "  Arch/CachyOS:  sudo pacman -S xorg-server-xvfb" >&2
   echo "  Fedora:        sudo dnf install xorg-x11-server-Xvfb" >&2
 fi
+if ! command -v ffmpeg >/dev/null 2>&1; then
+  echo "WARNING: ffmpeg is not installed. The bundled one crashes on some systems (Ubuntu 24.04, CachyOS), and then no download can finish:" >&2
+  echo "  Debian/Ubuntu: sudo apt install ffmpeg" >&2
+  echo "  Arch/CachyOS:  sudo pacman -S ffmpeg" >&2
+  echo "  Fedora:        sudo dnf install ffmpeg-free" >&2
+fi
 if ! command -v mullvad >/dev/null 2>&1; then
   echo "WARNING: the mullvad CLI is not on PATH. The engine refuses to download until it can confirm the VPN is up." >&2
 fi

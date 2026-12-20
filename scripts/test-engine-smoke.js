@@ -120,6 +120,7 @@ async function main() {
   const libB = DATA_DIR + '/lib/anime2';
   const staging = engineconfig.stagingPath();
   fs.mkdirSync(staging, { recursive: true });
+  for (const d of [libA, libB]) fs.mkdirSync(d, { recursive: true }); // "mounted"
   const marks = placer.ensureMarkers([libA, libB]);
   check('ensureMarkers ok', marks.every((m) => m.ok), JSON.stringify(marks));
   check('folderReady sees marker', placer.folderReady(libA).ready);

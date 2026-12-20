@@ -77,6 +77,13 @@ function toJellyfinPath(p, mappings) {
   return p;
 }
 
+// "A:\\Anime" or "\\\\nas\\share" on Linux/macOS is not an absolute path but a
+// legal RELATIVE file name: mkdir would quietly create a local folder with
+// that name, and finished files would land there instead of on the NAS.
+function isForeignPath(folder, platform = process.platform) {
+  return platform !== 'win32' && /^(?:[A-Za-z]:(?:[\\/]|$)|\\\\)/.test(String(folder || ''));
+}
+
 function freeBytes(folder) {
   try {
     const st = fs.statfsSync(folder);
@@ -98,6 +105,7 @@ function totalBytes(folder) {
 // A folder is usable when it exists, is writable, and carries the marker file
 // that was created once in each library folder.
 function folderReady(folder) {
+  if (isForeignPath(folder)) return { ready: false, reason: 'not mounted' };
   try {
     if (!fs.statSync(folder).isDirectory()) return { ready: false, reason: 'not a directory' };
     fs.accessSync(folder, fs.constants.W_OK);
@@ -117,6 +125,10 @@ function ensureMarkers(folders) {
   const out = [];
   for (const f of folders || []) {
     try {
+      if (isForeignPath(f)) throw new Error('a Windows-style path with no path mapping to this machine');
+      // Off Windows a missing folder means the share is not mounted; creating
+      // it would sign a folder on the local disk as a library drive.
+      if (process.platform !== 'win32' && !fs.existsSync(f)) throw new Error('not mounted');
       fs.mkdirSync(f, { recursive: true });
       const marker = path.join(f, MARKER);
       if (!fs.existsSync(marker)) {
@@ -440,6 +452,7 @@ module.exports = {
   freeBytes,
   totalBytes,
   folderReady,
+  isForeignPath,
   ensureMarkers,
   pickFolder,
   folderReasons,
